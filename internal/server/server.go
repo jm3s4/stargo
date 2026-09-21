@@ -94,7 +94,13 @@ func (s *Server) routesHandler() stdhttp.Handler {
 		allowed := s.findAllowedMethods(r.URL.Path)
 		if len(allowed) > 0 {
 			w.Header().Set("Allow", strings.Join(allowed, ", "))
-			s.pipeline.writeProblem(w, r, stdhttp.StatusMethodNotAllowed, fmt.Sprintf("Method %s not allowed for %s", r.Method, r.URL.Path), nil)
+			s.pipeline.writeProblem(
+				w,
+				r,
+				stdhttp.StatusMethodNotAllowed,
+				fmt.Sprintf("Method %s not allowed for %s", r.Method, r.URL.Path),
+				nil,
+			)
 			return
 		}
 		s.pipeline.writeProblem(w, r, stdhttp.StatusNotFound, fmt.Sprintf("Route %s not found", r.URL.Path), nil)

@@ -7,8 +7,9 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/ju4n97/stargo"
 	"go.starlark.net/starlark"
+
+	"github.com/ju4n97/stargo"
 )
 
 // main boots the stargo runtime, registers the native game functions, and starts the server.
@@ -27,7 +28,9 @@ func main() {
 	defer app.Close()
 
 	fmt.Println("Game server running on http://127.0.0.1:8080")
-	log.Fatal(http.ListenAndServe("127.0.0.1:8080", app))
+	if err := http.ListenAndServe("127.0.0.1:8080", app); err != nil {
+		log.Printf("server stopped: %v", err)
+	}
 }
 
 // builtinAttack reduces target health by the attack damage minus armor reduction.

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 
+	"go.starlark.net/starlark"
+
 	"github.com/ju4n97/stargo/internal/config"
 	"github.com/ju4n97/stargo/internal/i18n"
 	"github.com/ju4n97/stargo/internal/runtime"
@@ -16,7 +18,6 @@ import (
 	"github.com/ju4n97/stargo/internal/stdlib/openapi"
 	libsql "github.com/ju4n97/stargo/internal/stdlib/sql"
 	"github.com/ju4n97/stargo/internal/telemetry"
-	"go.starlark.net/starlark"
 )
 
 // App wraps a compiled StarGo application as an http.Handler.

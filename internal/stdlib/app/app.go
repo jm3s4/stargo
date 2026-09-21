@@ -9,11 +9,12 @@ import (
 	"sync"
 	"time"
 
+	"go.starlark.net/starlark"
+	"go.starlark.net/starlarkstruct"
+
 	"github.com/ju4n97/stargo/internal/config"
 	"github.com/ju4n97/stargo/internal/schema"
 	libschema "github.com/ju4n97/stargo/internal/stdlib/schema"
-	"go.starlark.net/starlark"
-	"go.starlark.net/starlarkstruct"
 )
 
 // IngressContract defines validation contracts across HTTP coordinates.
@@ -116,7 +117,6 @@ func (a *App) Type() string {
 
 // Freeze marks the app immutable.
 func (a *App) Freeze() {
-
 }
 
 // Truth returns True since app objects are truthy.
@@ -126,7 +126,7 @@ func (a *App) Truth() starlark.Bool {
 
 // Hash returns an error because app objects cannot be hashed.
 func (a *App) Hash() (uint32, error) {
-	return 0, fmt.Errorf("unhashable type: App")
+	return 0, errors.New("unhashable type: App")
 }
 
 // Attr resolves methods on App. Both root apps and sub-routers share this method table.
@@ -135,28 +135,34 @@ func (a *App) Attr(name string) (starlark.Value, error) {
 	case "get", "post", "put", "patch", "delete":
 		return newVerbBuiltin(strings.ToUpper(name), a), nil
 	case "use":
-		return starlark.NewBuiltin("App.use", func(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-			var fn starlark.Callable
-			if err := starlark.UnpackArgs(b.Name(), args, kwargs, "middleware", &fn); err != nil {
-				return nil, err
-			}
-			a.Use(fn)
-			return starlark.None, nil
-		}), nil
+		return starlark.NewBuiltin(
+			"App.use",
+			func(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+				var fn starlark.Callable
+				if err := starlark.UnpackArgs(b.Name(), args, kwargs, "middleware", &fn); err != nil {
+					return nil, err
+				}
+				a.Use(fn)
+				return starlark.None, nil
+			},
+		), nil
 	case "mount":
-		return starlark.NewBuiltin("App.mount", func(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-			var prefix string
-			var subVal starlark.Value
-			if err := starlark.UnpackArgs(b.Name(), args, kwargs, "prefix", &prefix, "router", &subVal); err != nil {
-				return nil, err
-			}
-			sub, ok := subVal.(*App)
-			if !ok {
-				return nil, fmt.Errorf("App.mount: expected router/app instance, got %s", subVal.Type())
-			}
-			a.Mount(prefix, sub)
-			return starlark.None, nil
-		}), nil
+		return starlark.NewBuiltin(
+			"App.mount",
+			func(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+				var prefix string
+				var subVal starlark.Value
+				if err := starlark.UnpackArgs(b.Name(), args, kwargs, "prefix", &prefix, "router", &subVal); err != nil {
+					return nil, err
+				}
+				sub, ok := subVal.(*App)
+				if !ok {
+					return nil, fmt.Errorf("expected router/app instance, got %s", subVal.Type())
+				}
+				a.Mount(prefix, sub)
+				return starlark.None, nil
+			},
+		), nil
 	default:
 		return nil, nil
 	}
@@ -179,7 +185,11 @@ func Find(globals starlark.StringDict) (*App, error) {
 		}
 
 		if rootApp != nil {
-			return nil, fmt.Errorf("multiple root apps exported (%q and %q): an entrypoint must export exactly one app.new()", rootName, name)
+			return nil, fmt.Errorf(
+				"multiple root apps exported (%q and %q): an entrypoint must export exactly one app.new()",
+				rootName,
+				name,
+			)
 		}
 
 		rootApp = a
@@ -200,9 +210,12 @@ func Module() starlark.StringDict {
 			"new": starlark.NewBuiltin("app.new", builtinAppNew),
 		}),
 		"router": starlarkstruct.FromStringDict(starlark.String("router"), starlark.StringDict{
-			"new": starlark.NewBuiltin("router.new", func(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-				return New(nil), nil
-			}),
+			"new": starlark.NewBuiltin(
+				"router.new",
+				func(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+					return New(nil), nil
+				},
+			),
 		}),
 	}
 }
@@ -506,9 +519,10 @@ func parseOpenAPI(dict *starlark.Dict, o *config.OpenAPI) {
 						for _, item := range sd.Items() {
 							sk := item.Index(0).(starlark.String).GoString()
 							sv := item.Index(1).(starlark.String).GoString()
-							if sk == "url" {
+							switch sk {
+							case "url":
 								srv.URL = sv
-							} else if sk == "description" {
+							case "description":
 								srv.Description = sv
 							}
 						}
@@ -567,75 +581,78 @@ func toStringSlice(val starlark.Value) []string {
 
 // newVerbBuiltin constructs an HTTP route registration method for an App.
 func newVerbBuiltin(method string, target *App) *starlark.Builtin {
-	return starlark.NewBuiltin("App."+strings.ToLower(method), func(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-		var rawPath string
-		var handler starlark.Callable
-		var inputVal, outputVal, securityVal, mcpVal starlark.Value
-		var summary, opID, tag string
+	return starlark.NewBuiltin(
+		"App."+strings.ToLower(method),
+		func(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+			var rawPath string
+			var handler starlark.Callable
+			var inputVal, outputVal, securityVal, mcpVal starlark.Value
+			var summary, opID, tag string
 
-		if err := starlark.UnpackArgs(b.Name(), args, kwargs,
-			"path", &rawPath,
-			"handler", &handler,
-			"input?", &inputVal,
-			"output?", &outputVal,
-			"summary?", &summary,
-			"operation_id?", &opID,
-			"tag?", &tag,
-			"security?", &securityVal,
-			"mcp?", &mcpVal,
-		); err != nil {
-			return nil, err
-		}
+			if err := starlark.UnpackArgs(b.Name(), args, kwargs,
+				"path", &rawPath,
+				"handler", &handler,
+				"input?", &inputVal,
+				"output?", &outputVal,
+				"summary?", &summary,
+				"operation_id?", &opID,
+				"tag?", &tag,
+				"security?", &securityVal,
+				"mcp?", &mcpVal,
+			); err != nil {
+				return nil, err
+			}
 
-		if opID == "" && handler != nil && handler.Name() != "" && handler.Name() != "lambda" {
-			opID = handler.Name()
-		}
+			if opID == "" && handler != nil && handler.Name() != "" && handler.Name() != "lambda" {
+				opID = handler.Name()
+			}
 
-		if !strings.HasPrefix(rawPath, "/") {
-			return nil, fmt.Errorf("%s: path must start with '/'", b.Name())
-		}
+			if !strings.HasPrefix(rawPath, "/") {
+				return nil, fmt.Errorf("%s: path must start with '/'", b.Name())
+			}
 
-		cleanPath := path.Clean(rawPath)
-		inputContract, err := parseInputContract(inputVal)
-		if err != nil {
-			return nil, fmt.Errorf("%s %s input: %w", method, cleanPath, err)
-		}
+			cleanPath := path.Clean(rawPath)
+			inputContract, err := parseInputContract(inputVal)
+			if err != nil {
+				return nil, fmt.Errorf("%s %s input: %w", method, cleanPath, err)
+			}
 
-		outputMap, err := parseOutputContract(outputVal)
-		if err != nil {
-			return nil, fmt.Errorf("%s %s output: %w", method, cleanPath, err)
-		}
+			outputMap, err := parseOutputContract(outputVal)
+			if err != nil {
+				return nil, fmt.Errorf("%s %s output: %w", method, cleanPath, err)
+			}
 
-		var mcpName, mcpDesc string
-		if mcpVal != nil && mcpVal != starlark.None {
-			if ms, ok := mcpVal.(*starlarkstruct.Struct); ok {
-				if nameVal, err := ms.Attr("name"); err == nil {
-					mcpName, _ = starlark.AsString(nameVal)
-				}
-				if descVal, err := ms.Attr("description"); err == nil {
-					mcpDesc, _ = starlark.AsString(descVal)
+			var mcpName, mcpDesc string
+			if mcpVal != nil && mcpVal != starlark.None {
+				if ms, ok := mcpVal.(*starlarkstruct.Struct); ok {
+					if nameVal, err := ms.Attr("name"); err == nil {
+						mcpName, _ = starlark.AsString(nameVal)
+					}
+					if descVal, err := ms.Attr("description"); err == nil {
+						mcpDesc, _ = starlark.AsString(descVal)
+					}
 				}
 			}
-		}
 
-		securityRules := parseSecurity(securityVal)
+			securityRules := parseSecurity(securityVal)
 
-		target.AddEndpoint(&Endpoint{
-			Method:      method,
-			Path:        cleanPath,
-			Handler:     handler,
-			Input:       inputContract,
-			Output:      outputMap,
-			Summary:     summary,
-			Tag:         tag,
-			Security:    securityRules,
-			MCPToolName: mcpName,
-			MCPToolDesc: mcpDesc,
-			Middlewares: target.middlewares,
-		})
+			target.AddEndpoint(&Endpoint{
+				Method:      method,
+				Path:        cleanPath,
+				Handler:     handler,
+				Input:       inputContract,
+				Output:      outputMap,
+				Summary:     summary,
+				Tag:         tag,
+				Security:    securityRules,
+				MCPToolName: mcpName,
+				MCPToolDesc: mcpDesc,
+				Middlewares: target.middlewares,
+			})
 
-		return starlark.None, nil
-	})
+			return starlark.None, nil
+		},
+	)
 }
 
 // parseInputContract extracts schema definitions for path, query, header, and body parameters.
@@ -646,7 +663,7 @@ func parseInputContract(val starlark.Value) (*IngressContract, error) {
 
 	dict, ok := val.(*starlark.Dict)
 	if !ok {
-		return nil, fmt.Errorf("must be a dictionary")
+		return nil, errors.New("must be a dictionary")
 	}
 
 	contract := &IngressContract{}
@@ -686,7 +703,7 @@ func extractCoordinateSchema(val starlark.Value) (schema.Schema, error) {
 		for _, item := range dict.Items() {
 			k, ok := item.Index(0).(starlark.String)
 			if !ok {
-				return nil, fmt.Errorf("key must be string")
+				return nil, errors.New("key must be string")
 			}
 			childSchema, err := libschema.ExtractSchema(item.Index(1))
 			if err != nil {
@@ -708,14 +725,14 @@ func parseOutputContract(val starlark.Value) (map[int]starlark.Value, error) {
 
 	dict, ok := val.(*starlark.Dict)
 	if !ok {
-		return nil, fmt.Errorf("must be a dictionary")
+		return nil, errors.New("must be a dictionary")
 	}
 
 	out := make(map[int]starlark.Value, dict.Len())
 	for _, item := range dict.Items() {
 		statusVal, ok := item.Index(0).(starlark.Int)
 		if !ok {
-			return nil, fmt.Errorf("output status code must be integer")
+			return nil, errors.New("output status code must be integer")
 		}
 		status, _ := statusVal.Int64()
 		out[int(status)] = item.Index(1)
