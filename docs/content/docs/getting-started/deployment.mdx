@@ -1,0 +1,104 @@
+---
+title: Deployment and build
+description: Deploy APIs using runtime interpretation or compile standalone binaries.
+---
+
+# Deployment and build
+
+stargo provides two execution workflows: dynamic evaluation via `serve`, or binary compilation via `build`.
+
+Both workflows use the same Go runtime engine, OpenTelemetry instrumentation, and database connection pools.
+
+## Dynamic startup: stargo serve
+
+`stargo serve` parses manifests and configurations from disk on each startup.
+
+```bash
+stargo serve main.star --port 8080
+```
+
+- Execution model: Manifests are compiled into memory during initialization.
+- Remote sources: Supports booting directly from remote Git tags, S3 buckets, or HTTP archives.
+- Hot reload: The `--poll-interval` flag enables periodic version checks against remote sources, swapping the engine atomically without connection drops.
+
+### Docker deployment with serve
+
+A container deployment using `serve` copies source manifests into a minimal distroless image:
+
+```dockerfile
+FROM ghcr.io/ju4n97/stargo:latest
+
+WORKDIR /app
+COPY stargo.toml main.star ./
+COPY routes/ ./routes/
+COPY schemas/ ./schemas/
+
+EXPOSE 8080
+ENTRYPOINT ["stargo", "serve", "/app/main.star"]
+```
+
+## Standalone binary compilation: stargo build
+
+`stargo build` packages entrypoint manifests, imported `.star` modules, external dependencies, and `stargo.toml` into a single standalone binary.
+
+```bash
+stargo build main.star --output ./api_server
+```
+
+- Dependency elimination: Source files and configuration settings are embedded directly into the Go executable via Go embedding (`//go:embed`). No Starlark source files are required on the host.
+- Startup latency: Omits filesystem walks and archive extractions, binding the socket within 4 milliseconds.
+- Integrity: Application code and routing trees are sealed inside the executable artifact.
+
+### Multi-stage scratch container
+
+Because the output is a statically compiled executable, production images can use a bare `scratch` container. This produces an image under 30MB containing only the executable and root CA certificates:
+
+```dockerfile
+# Build stage
+FROM ghcr.io/ju4n97/stargo:latest AS builder
+WORKDIR /src
+COPY . .
+RUN stargo build main.star --output /src/api_server
+
+# Runtime stage
+FROM scratch
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=builder /src/api_server /api_server
+
+EXPOSE 8080
+USER 10001:10001
+ENTRYPOINT ["/api_server"]
+```
+
+### Virtual machine deployment with systemd
+
+Standalone binaries can be managed directly on Linux hosts via systemd:
+
+```ini
+[Unit]
+Description=stargo service
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+ExecStart=/usr/local/bin/api_server
+Restart=always
+RestartSec=3s
+EnvironmentFile=/etc/api.env
+
+[Install]
+WantedBy=multi-user.target
+```
+
+## Runtime secrets and environment variables
+
+`stargo build` embeds Starlark scripts, schemas, and static routing declarations. Sensitive environment credentials are not included in the binary.
+
+Values accessed through `env.get()` or `env.require()` (such as `DATABASE_URL` or `JWT_SECRET`) are resolved from the host environment during process startup. A single compiled binary can be promoted across environments while reading different credential sets.
+
+```python
+# Resolved from host environment at startup; not stored in the binary:
+db = postgres.connect(url = env.require("DATABASE_URL"))
+```

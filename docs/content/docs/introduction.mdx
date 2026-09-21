@@ -1,0 +1,195 @@
+---
+title: Introduction
+description: A lightweight engine that turns Starlark scripts, SQL, and Valkey into production-ready APIs.
+pageType: doc-wide
+---
+
+import { OverviewGroup, SourceCode } from "@rspress/core/theme";
+
+# Introduction
+
+stargo is an API engine distributed as a standalone binary and an embeddable Go library. Routing rules, validation constraints, and handler logic are defined in Starlark, while request execution, connection pooling, and JSON serialization run on compiled Go drivers.
+
+Manifests are parsed and validated once at startup to build an in-memory execution graph. Incoming HTTP requests execute through native Go handlers without runtime compilation or reflection overhead.
+
+<OverviewGroup
+  group={{
+    name: "Getting started",
+    items: [
+      {
+        text: "Installation",
+        link: "/docs/getting-started/installation",
+      },
+      {
+        text: "Quickstart",
+        link: "/docs/getting-started/quickstart",
+      },
+      {
+        text: "IDE setup",
+        link: "/docs/getting-started/ide-setup",
+      },
+      {
+        text: "Deployment",
+        link: "/docs/getting-started/deployment",
+      },
+    ],
+  }}
+/>
+
+<OverviewGroup
+  group={{
+    name: "Documentation",
+    items: [
+      {
+        text: "Concepts",
+        link: "/docs/concepts/lifecycle",
+        items: [
+          { text: "Request lifecycle", link: "/docs/concepts/lifecycle" },
+          { text: "Starlark execution model", link: "/docs/concepts/starlark" },
+          {
+            text: "Contracts and validation",
+            link: "/docs/concepts/contracts",
+          },
+          { text: "Execution context", link: "/docs/concepts/context" },
+          { text: "Errors and problem details", link: "/docs/concepts/errors" },
+        ],
+      },
+      {
+        text: "Configuration",
+        link: "/docs/configuration/project-structure",
+        items: [
+          {
+            text: "Project structure",
+            link: "/docs/configuration/project-structure",
+          },
+          { text: "Server settings", link: "/docs/configuration/server" },
+          {
+            text: "Telemetry and logging",
+            link: "/docs/configuration/telemetry",
+          },
+          { text: "Package management", link: "/docs/configuration/packages" },
+          {
+            text: "Remote sources",
+            link: "/docs/configuration/remote-sources",
+          },
+        ],
+      },
+      {
+        text: "@std//",
+        link: "/stdlib/route",
+        items: [
+          { text: "route", link: "/stdlib/route" },
+          { text: "schema", link: "/stdlib/schema" },
+          { text: "http", link: "/stdlib/http" },
+          { text: "problem", link: "/stdlib/problem" },
+          { text: "sql", link: "/stdlib/sql" },
+          { text: "valkey", link: "/stdlib/valkey" },
+          { text: "mcp", link: "/stdlib/mcp" },
+          { text: "job", link: "/stdlib/job" },
+          { text: "stream", link: "/stdlib/stream" },
+          { text: "uuid", link: "/stdlib/uuid" },
+          { text: "jwt", link: "/stdlib/jwt" },
+          { text: "json", link: "/stdlib/json" },
+          { text: "encoding", link: "/stdlib/encoding" },
+          { text: "time", link: "/stdlib/time" },
+          { text: "math", link: "/stdlib/math" },
+          { text: "regex", link: "/stdlib/regex" },
+          { text: "crypto", link: "/stdlib/crypto" },
+          { text: "env", link: "/stdlib/env" },
+        ],
+      },
+      {
+        text: "Recipes",
+        link: "/docs/recipes/jwt-authentication",
+        items: [
+          {
+            text: "JWT authentication",
+            link: "/docs/recipes/jwt-authentication",
+          },
+          {
+            text: "Cache-aside with Valkey",
+            link: "/docs/recipes/cache-aside",
+          },
+          { text: "Live SSE feed", link: "/docs/recipes/live-sse-feed" },
+          { text: "File streaming", link: "/docs/recipes/file-streaming" },
+        ],
+      },
+      {
+        text: "OpenAPI",
+        link: "/openapi/overview",
+        items: [
+          { text: "Overview", link: "/openapi/overview" },
+          { text: "Interactive renderers", link: "/openapi/renderers" },
+          { text: "Client generation", link: "/openapi/client-generation" },
+          { text: "Standards compliance", link: "/openapi/standards" },
+        ],
+      },
+      {
+        text: "Extensibility",
+        link: "/docs/extensibility/go-engine",
+        items: [
+          {
+            text: "Embedding the Go engine",
+            link: "/docs/extensibility/go-engine",
+          },
+          {
+            text: "Native Go modules",
+            link: "/docs/extensibility/native-modules",
+          },
+          {
+            text: "Package authoring",
+            link: "/docs/extensibility/authoring-packages",
+          },
+        ],
+      },
+    ],
+  }}
+/>
+
+## How It Works
+
+An endpoint declaration binds an ingress schema contract to a procedural handler:
+
+```python
+load("@std//route.star", "route")
+load("@std//schema.star", "s")
+load("@std//sql.star", "postgres")
+load("@std//problem.star", "problem")
+load("@std//env.star", "env")
+
+db = postgres.connect(
+    url=env.require("DATABASE_URL"),
+)
+
+def get_user(ctx):
+    user = db.query_one(
+        "SELECT id, name, email FROM users WHERE id = :id",
+        id=ctx.path["id"],
+    )
+
+    if not user:
+        return problem.not_found("User not found")
+
+    return 200, user
+
+route.get(
+    "/users/{id}",
+    summary="Get user by ID",
+    input={
+        "path": {
+            "id": s.int(min=1),
+        },
+    },
+    output={
+        200: s.object(
+            "User",
+            {
+                "id": s.int(),
+                "name": s.string(),
+                "email": s.string(),
+            },
+        ),
+    },
+    handler=get_user,
+)
+```

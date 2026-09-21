@@ -1,0 +1,17 @@
+[
+  {
+    "type": "file",
+    "name": "go-engine",
+    "label": "Embedding the Go engine"
+  },
+  {
+    "type": "file",
+    "name": "native-modules",
+    "label": "Native Go modules"
+  },
+  {
+    "type": "file",
+    "name": "authoring-packages",
+    "label": "Package authoring"
+  }
+]

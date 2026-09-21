@@ -1,0 +1,91 @@
+---
+title: Embedding the Go engine
+description: Mount stargo as an http.Handler inside an existing Go application.
+---
+
+# Embedding the Go engine
+
+stargo can be imported directly into any Go service as a standard library. The engine implements the Go `http.Handler` interface, making it compatible with standard routers including `http.ServeMux`, Chi, Gin, and Echo.
+
+## Installation
+
+```bash
+go get github.com/ju4n97/stargo
+```
+
+## Mounting on http.ServeMux
+
+```go
+package main
+
+import (
+    "context"
+    "log"
+    "net/http"
+    "os"
+    "os/signal"
+    "syscall"
+    "time"
+
+    "github.com/ju4n97/stargo"
+)
+
+func main() {
+    // Compile the Starlark manifest at startup
+    app, err := stargo.New("main.star",
+        stargo.WithConfigFile("stargo.toml"),
+    )
+    if err != nil {
+        log.Fatalf("failed to compile stargo engine: %v", err)
+    }
+    defer app.Close()
+
+    mux := http.NewServeMux()
+    mux.Handle("/api/", http.StripPrefix("/api", app))
+
+    server := &http.Server{
+        Addr:         ":8080",
+        Handler:      mux,
+        ReadTimeout:  15 * time.Second,
+        WriteTimeout: 15 * time.Second,
+    }
+
+    stop := make(chan os.Signal, 1)
+    signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+
+    go func() {
+        log.Println("server listening on :8080")
+        if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+            log.Fatalf("server error: %v", err)
+        }
+    }()
+
+    <-stop
+
+    shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+    defer cancel()
+
+    _ = server.Shutdown(shutdownCtx)
+}
+
+```
+
+## Reusing connection pools
+
+Access connection pools declared in Starlark manifests to execute custom Go logic without opening duplicate connections:
+
+```go
+// Access the underlying database connection pool
+db, ok := app.SQL("main")
+if ok {
+    var count int
+    _ = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM users").Scan(&count)
+}
+
+// Access the underlying Valkey client
+cache, ok := app.Valkey("cache")
+if ok {
+    cmd := cache.B().Get().Key("session:active").Build()
+    val, _ := cache.Do(ctx, cmd).ToString()
+}
+```

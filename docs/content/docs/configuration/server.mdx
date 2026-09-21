@@ -1,0 +1,75 @@
+---
+title: Server settings
+description: Network listener, socket timeouts, payload limits, TLS 1.3, and CORS middleware.
+---
+
+# Server settings
+
+The `[server]` block configures HTTP boundaries, network socket timeouts, transport security, and CORS policies.
+
+```toml
+[server]
+host = "0.0.0.0"
+port = 8080
+read_header_timeout = "5s"
+read_timeout = "30s"
+write_timeout = "15s"
+idle_timeout = "120s"
+shutdown_timeout = "10s"
+max_body_size = "10MB"
+
+[server.tls]
+enabled = false
+cert_file = "/etc/ssl/certs/server.crt"
+key_file = "/etc/ssl/private/server.key"
+
+[server.cors]
+enabled = true
+allowed_origins = ["https://example.com", "http://localhost:3000"]
+allowed_methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+allowed_headers = ["Authorization", "Content-Type", "X-Request-ID"]
+exposed_headers = ["X-Total-Count"]
+allow_credentials = true
+max_age = "12h"
+```
+
+## `[server]` attributes
+
+| Attribute             | Type       | Default       | Description                                                                 |
+| :-------------------- | :--------- | :------------ | :-------------------------------------------------------------------------- |
+| `host`                | `string`   | `"127.0.0.1"` | IP address to bind the listener (`"0.0.0.0"` binds all interfaces)          |
+| `port`                | `int`      | `8080`        | TCP port number (`1` to `65535`)                                            |
+| `read_header_timeout` | `Duration` | `"5s"`        | Maximum duration allowed to read incoming HTTP request headers              |
+| `read_timeout`        | `Duration` | `"60s"`       | Maximum duration allowed to read the entire request, including body         |
+| `write_timeout`       | `Duration` | `"15s"`       | Maximum duration allowed to stream response payloads                        |
+| `idle_timeout`        | `Duration` | `"120s"`      | Maximum duration to maintain idle keep-alive connections                    |
+| `shutdown_timeout`    | `Duration` | `"10s"`       | Duration to wait for active requests during graceful SIGTERM shutdown       |
+| `max_body_size`       | `ByteSize` | `"10MB"`      | Maximum incoming request body size. Payloads exceeding this return HTTP 413 |
+
+:::tip Timeout hierarchy
+If `read_timeout` is set greater than zero, it must be greater than or equal to `read_header_timeout`.
+:::
+
+## TLS configuration (`[server.tls]`)
+
+stargo terminates TLS using Go's modern crypto stack, enforcing TLS 1.3 by default:
+
+| Attribute   | Type     | Default | Description                                                     |
+| :---------- | :------- | :------ | :-------------------------------------------------------------- |
+| `enabled`   | `bool`   | `false` | Enable TLS HTTPS listener                                       |
+| `cert_file` | `string` | `""`    | Path to TLS certificate PEM file (required if `enabled = true`) |
+| `key_file`  | `string` | `""`    | Path to TLS private key PEM file (required if `enabled = true`) |
+
+## CORS configuration (`[server.cors]`)
+
+When enabled, stargo automatically intercepts preflight `OPTIONS` requests and attaches cross-origin response headers across all routes:
+
+| Attribute           | Type           | Default          | Description                                                                     |
+| :------------------ | :------------- | :--------------- | :------------------------------------------------------------------------------ |
+| `enabled`           | `bool`         | `false`          | Enable CORS middleware                                                          |
+| `allowed_origins`   | `list[string]` | `["*"]`          | Allowed Origin headers. Must not be empty when enabled                          |
+| `allowed_methods`   | `list[string]` | Standard verbs   | Allowed HTTP methods (`GET`, `POST`, `PUT`, etc.)                               |
+| `allowed_headers`   | `list[string]` | Standard headers | Request headers accepted by the server                                          |
+| `exposed_headers`   | `list[string]` | `[]`             | Headers made accessible to client scripts                                       |
+| `allow_credentials` | `bool`         | `false`          | Sets `Access-Control-Allow-Credentials`. **Can't be true when origin is `"*"`** |
+| `max_age`           | `Duration`     | `"1h"`           | `Access-Control-Max-Age` preflight cache duration                               |

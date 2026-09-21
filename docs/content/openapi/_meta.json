@@ -6,12 +6,17 @@
   },
   {
     "type": "file",
-    "name": "configuration",
-    "label": "Configuration"
+    "name": "renderers",
+    "label": "Interactive renderers"
   },
   {
     "type": "file",
-    "name": "renderers",
-    "label": "Renderers"
+    "name": "client-generation",
+    "label": "Client SDK generation"
+  },
+  {
+    "type": "file",
+    "name": "standards",
+    "label": "Standards compliance"
   }
 ]

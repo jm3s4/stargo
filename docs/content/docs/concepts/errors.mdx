@@ -1,71 +1,73 @@
 ---
 title: Errors and problem details
-description: RFC 9457 Problem Details error generation, structure, and automatic status codes.
+description: RFC 9457 Problem Details error handling, payload structures, and status code mappings.
 ---
 
 # Errors and problem details
 
-hclapi implements [RFC 9457 Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) for all error responses. Error payloads use the standard `application/problem+json` media type.
+stargo implements RFC 9457 Problem Details for all error responses, using the `application/problem+json` media type.
 
 ## Standard error payload
 
 ```json
 {
-  "type": "urn:hclapi:error:not-found",
+  "type": "urn:stargo:error:not-found",
   "title": "Not Found",
   "status": 404,
   "detail": "User not found"
 }
 ```
 
-| Field            | Type     | Description                                                   |
-| :--------------- | :------- | :------------------------------------------------------------ |
-| `type`           | `string` | URI identifier for the error type (`urn:hclapi:error:<slug>`) |
-| `title`          | `string` | Short human-readable summary of the HTTP status code          |
-| `status`         | `int`    | Standard HTTP status code integer                             |
-| `detail`         | `string` | Explanation specific to this occurrence                       |
-| `invalid_params` | `list`   | Field validation failures, present on HTTP 422 errors         |
+| Field            | Type     | Description                                                       |
+| :--------------- | :------- | :---------------------------------------------------------------- |
+| `type`           | `string` | URI identifier for the error category (`urn:stargo:error:<slug>`) |
+| `title`          | `string` | Short human-readable summary of the status code                   |
+| `status`         | `int`    | HTTP status code integer                                          |
+| `detail`         | `string` | Specific explanation of this error occurrence                     |
+| `invalid_params` | `list`   | Field validation failures, present on HTTP 422 errors             |
 
-## The `problem()` function
+## Returning errors with `@std//problem.star`
 
-Use the built-in `problem(status, detail)` function inside `catch` blocks or conditional `respond` steps:
+Use the `problem` module to return standardized errors from handlers:
 
-```hcl
-# In SQL error catches
-catch {
-  code   = "23505"
-  status = 409
-  body   = problem(409, "An account with this email already exists")
-}
+```python
+load("@std//problem.star", "problem")
+load("@std//http.star", "http")
 
-# In conditional responses
-respond {
-  when   = steps.find_user.rows_affected == 0
-  status = 404
-  body   = problem(404, "User not found")
-}
+def get_item(ctx):
+    item = db.query_one("SELECT * FROM items WHERE id = :id", id = ctx.path["id"])
+
+    if not item:
+        return problem.new(http.STATUS_NOT_FOUND, "Requested item does not exist")
+
+    if item["is_locked"]:
+        return problem.new(http.STATUS_FORBIDDEN, "Item is currently locked")
+
+    return 200, item
 ```
 
-## Returning Problem Details from native Go handlers
+The `problem.new` constructor automatically infers the canonical `title` and `type` URN from the provided status code. Additional keyword arguments are serialized as root extension fields:
 
-If a native Go step handler returns an instance of `problem.Problem`, the runtime halts the pipeline and streams it directly to the client:
-
-```go
-func handlePayment(ctx context.Context, in *hclapi.StepInput) (any, error) {
-    if !hasSufficientBalance() {
-        return nil, problem.New(http.StatusPaymentRequired, "Insufficient account balance")
-    }
-    return map[string]any{"status": "paid"}, nil
-}
+```python
+return problem.new(
+    http.STATUS_UNPROCESSABLE_ENTITY,
+    detail = "Request parameters failed validation",
+    invalid_params = [
+        {"name": "body.age", "reason": "must be 18 or older"},
+        {"name": "body.terms", "reason": "terms must be accepted"},
+    ],
+)
 ```
 
-## Automatic runtime error responses
+## Automatic engine error responses
 
 ### Malformed JSON (HTTP 400)
 
+Returned when a request body can't be parsed:
+
 ```json
 {
-  "type": "urn:hclapi:error:bad-request",
+  "type": "urn:stargo:error:bad-request",
   "title": "Bad Request",
   "status": 400,
   "detail": "Malformed JSON request body"
@@ -74,65 +76,56 @@ func handlePayment(ctx context.Context, in *hclapi.StepInput) (any, error) {
 
 ### Payload too large (HTTP 413)
 
+Returned when an incoming body exceeds `server.max_body_size`:
+
 ```json
 {
-  "type": "urn:hclapi:error:request-entity-too-large",
+  "type": "urn:stargo:error:request-entity-too-large",
   "title": "Request Entity Too Large",
   "status": 413,
-  "detail": "request body exceeds limit of 10485760 bytes"
+  "detail": "request body exceeds limit of 5242880 bytes"
 }
 ```
 
-### Validation errors (HTTP 422)
+### Validation failure (HTTP 422)
 
-Returned when incoming coordinates violate schema constraints. All failures return grouped inside `invalid_params`:
+Returned when incoming parameters violate schema constraints:
 
 ```json
 {
-  "type": "urn:hclapi:error:unprocessable-entity",
+  "type": "urn:stargo:error:unprocessable-entity",
   "title": "Unprocessable Entity",
   "status": 422,
   "detail": "Request failed schema validation constraints",
   "invalid_params": [
     { "name": "body.email", "reason": "must be a valid email address" },
-    { "name": "path.id", "reason": "must be an integer" }
+    { "name": "path.id", "reason": "must be an integer >= 1" }
   ]
 }
 ```
 
-### Unhandled step errors (HTTP 500)
+### Internal driver failure (HTTP 500)
+
+Returned on unhandled driver connection drops or panics:
 
 ```json
 {
-  "type": "urn:hclapi:error:internal-server-error",
+  "type": "urn:stargo:error:internal-server-error",
   "title": "Internal Server Error",
   "status": 500,
-  "detail": "step \"query\": connection reset by peer"
-}
-```
-
-### Recovered panics (HTTP 500)
-
-When a Go handler or middleware encounters a panic, it is captured by the fault isolation boundary:
-
-```json
-{
-  "type": "urn:hclapi:error:internal-server-error",
-  "title": "Internal Server Error",
-  "status": 500,
-  "detail": "step \"compute\" panic: runtime error: invalid memory address or nil pointer dereference"
+  "detail": "database connection reset by peer"
 }
 ```
 
 ### Gateway timeout (HTTP 504)
 
-Returned when a client disconnects or an upstream context deadline is exceeded:
+Returned when a client disconnects or an upstream context timeout triggers:
 
 ```json
 {
-  "type": "urn:hclapi:error:gateway-timeout",
+  "type": "urn:stargo:error:gateway-timeout",
   "title": "Gateway Timeout",
   "status": 504,
-  "detail": "Client request canceled"
+  "detail": "Client request canceled or upstream deadline exceeded"
 }
 ```

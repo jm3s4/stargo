@@ -1,0 +1,75 @@
+---
+title: stream
+description: Streaming responses for Server-Sent Events, NDJSON, and raw data.
+---
+
+# stream
+
+The `stream` module pipes data to client connections without buffering full payloads into memory.
+
+```python
+load("@std//stream.star", "stream")
+```
+
+## Functions
+
+### sse
+
+```python
+stream.sse(source, event=None, retry=None, heartbeat="15s", schema=None)
+```
+
+Streams Server-Sent Events from an iterator:
+
+| Parameter   | Type       | Default  | Description                                                    |
+| :---------- | :--------- | :------- | :------------------------------------------------------------- |
+| `source`    | `iterator` | required | Iterator yielding event payloads (such as `cache.subscribe()`) |
+| `event`     | `string`   | `None`   | Default event name identifier                                  |
+| `retry`     | `string`   | `None`   | Client reconnection delay sent as `retry: <ms>`                |
+| `heartbeat` | `string`   | `"15s"`  | Interval for periodic `: heartbeat\n\n` comments               |
+| `schema`    | `Schema`   | `None`   | Schema model compiled directly into OpenAPI 3.2 `itemSchema`   |
+
+```python
+def stream_alerts(ctx):
+    sub = cache.subscribe("system.alerts")
+    return stream.sse(source = sub, event = "alert")
+
+route.get("/alerts", handler = stream_alerts)
+```
+
+### ndjson
+
+```python
+stream.ndjson(source, flush_every=1)
+```
+
+Streams newline-delimited JSON records directly from database cursors:
+
+| Parameter     | Type       | Default  | Description                                                                     |
+| :------------ | :--------- | :------- | :------------------------------------------------------------------------------ |
+| `source`      | `iterator` | required | Iterator yielding row records (such as `db.stream()`)                           |
+| `flush_every` | `int`      | `1`      | Number of records to buffer before flushing network socket chunks               |
+| `schema`      | `Schema`   | `None`   | Schema model applied as an egress mask and compiled to OpenAPI 3.2 `itemSchema` |
+
+### raw
+
+```python
+stream.raw(source, content_type="application/octet-stream")
+```
+
+Streams raw binary data directly from a reader:
+
+| Parameter      | Type     | Default                      | Description           |
+| :------------- | :------- | :--------------------------- | :-------------------- |
+| `source`       | `reader` |                              | Reader of binary data |
+| `content_type` | `string` | `"application/octet-stream"` | HTTP content type     |
+
+## Usage examples
+
+```python
+def export_users(ctx):
+    cursor = db.stream("SELECT id, email, name FROM users")
+    return stream.ndjson(source = cursor, flush_every = 50, schema = User)
+
+route.get("/export", handler = export_users)
+```

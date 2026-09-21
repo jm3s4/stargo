@@ -1,0 +1,64 @@
+---
+title: IDE setup
+description: Configure editor autocompletion, type hints, and hover signatures using stargo.pyi.
+---
+
+# IDE setup
+
+Starlark syntax adheres to Python 3 syntax rules. Editors provide autocompletion, parameter hints, and static diagnostics using standard Python language tools without custom LSP plugins.
+
+Module signatures and documentation strings are resolved through the generated `stargo.pyi` type stub file.
+
+## Generate type stubs
+
+Generate `stargo.pyi` in the project root:
+
+```bash
+stargo stub > stargo.pyi
+```
+
+This exports interfaces for `@std//route`, `@std//schema`, `@std//sql`, and remaining standard library modules.
+
+## Visual Studio Code and forks
+
+Install the official Python and Pylance extensions, then add the following settings to `.vscode/settings.json`:
+
+```json
+{
+  "files.associations": {
+    "*.star": "python"
+  },
+  "python.analysis.extraPaths": ["./"],
+  "python.analysis.typeCheckingMode": "basic"
+}
+```
+
+## Neovim
+
+Add the filetype association and include the root directory in the Pyright language server configuration:
+
+```lua
+require('lspconfig').pyright.setup({
+  settings = {
+    python = {
+      analysis = {
+        extraPaths = { "." },
+      },
+    },
+  },
+})
+
+vim.filetype.add({
+  extension = {
+    star = "python",
+  },
+})
+```
+
+## JetBrains (GoLand, PyCharm, IntelliJ)
+
+1. Navigate to **Settings** -> **Editor** -> **File Types**.
+2. Select **Python** and register the pattern `*.star`.
+3. Right-click the project root in the file tree and select **Mark Directory as** -> **Sources Root**.
+
+The IDE indexes `stargo.pyi` and provides code completion across all manifests.

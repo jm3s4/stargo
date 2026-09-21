@@ -1,0 +1,181 @@
+---
+title: Package authoring
+description: Create, test, and distribute reusable Starlark packages with Go-style encapsulation.
+---
+
+# Package authoring
+
+A stargo package is simply a Git repository or local directory containing `.star` files. There are no mandatory file names or required entrypoints. Any public `.star` file within the package can be imported directly by consumers.
+
+## Package layouts
+
+Authors have complete freedom in how they organize files. Here are common patterns:
+
+### Pattern A: Direct module
+
+For simple libraries, place your logic directly in a named `.star` file:
+
+```text
+dice/
+├── README.md
+├── dice.star                # Imported via @dice//dice.star
+└── dice_test.star
+```
+
+Consumer usage:
+
+```python
+load("@dice//dice.star", "roll")
+
+d20 = roll(20)
+```
+
+### Pattern B: Multi-module toolkit
+
+For packages containing multiple independent tools, place separate `.star` files at the root or in subdirectories:
+
+```text
+auth/
+├── README.md
+├── jwt.star                 # Imported via @auth//jwt.star
+├── session.star             # Imported via @auth//session.star
+└── oauth2.star              # Imported via @auth//oauth2.star
+```
+
+Consumer usage:
+
+```python
+load("@auth//jwt.star", "verify_token")
+load("@auth//session.star", "get_session")
+```
+
+Consumers only load the specific files they need without pulling the rest of the toolkit into memory.
+
+### Pattern C: Aggregated entrypoint (`mod.star`)
+
+If you want to provide a single unified interface that re-exports functions from internal modules, you can conventionally use `mod.star`:
+
+```text
+dice/
+├── README.md
+├── mod.star                 # Optional public entrypoint (@dice//mod.star)
+└── internal/                # Private implementation details
+    └── math.star
+```
+
+```python
+# internal/math.star
+load("@std//random.star", "random")
+
+def raw_roll(sides):
+    return random.int(1, sides)
+```
+
+```python
+# mod.star
+load("//internal/math.star", "raw_roll")
+
+def roll(sides = 6):
+    return raw_roll(sides)
+
+dice = struct(roll = roll)
+```
+
+Consumer usage:
+
+```python
+load("@dice//mod.star", "dice")
+```
+
+## Package encapsulation rules
+
+stargo enforces Go-style boundary protection across package boundaries:
+
+1. Public files: Any `.star` file in the package root or subdirectories can be imported by consumers (e.g. `@pkg//tools/generator.star`).
+2. `internal/` directories: Any file located inside an `internal/` directory is strictly private to the package. Outside consumers can't load it.
+3. `_` file prefix: Any file starting with an underscore (e.g. `_helpers.star`) is private to the package.
+4. `_` symbol prefix: Any variable or function starting with an underscore is private to the file in which it is declared per standard Starlark rules.
+
+### Encapsulation example
+
+Given this repository:
+
+```text
+analytics/
+├── client.star              # Public
+├── batch.star               # Public
+├── _buffer.star             # Private (starts with _)
+└── internal/
+    └── transport.star       # Private (inside internal/)
+```
+
+Consumer import behavior:
+
+```python
+# Allowed:
+load("@analytics//client.star", "track")
+load("@analytics//batch.star", "flush")
+
+# Compile errors:
+load("@analytics//_buffer.star", "buf")          # Error: cannot import private module
+load("@analytics//internal/transport.star", "t") # Error: cannot import private module
+```
+
+## Testing packages
+
+Package tests live alongside source files and use the `_test.star` suffix:
+
+```python
+# dice_test.star
+load("@std//assert.star", "assert")
+load("//dice.star", "roll")
+
+def test_roll():
+    value = roll(6)
+    assert.true(value >= 1 and value <= 6, "die value out of bounds")
+    assert.eq(len(roll_many(3)), 3)
+```
+
+Run tests from the repository root:
+
+```bash
+stargo test ./...
+```
+
+## Local package development
+
+During development, packages can be tested locally using directory paths in `stargo.toml`:
+
+```toml
+[dependencies]
+dice = { path = "./packages/dice" }
+```
+
+The package is loaded identically in Starlark:
+
+```python
+load("@dice//dice.star", "roll")
+
+value = roll()
+```
+
+## Remote distribution
+
+To publish a package, push the code to a Git repository and tag a version release:
+
+```toml
+# stargo.toml
+[dependencies]
+dice = { git = "https://github.com/myorg/stargo_dice", tag = "v1.0.0" }
+```
+
+Running `stargo mod tidy` downloads the repository into `~/.stargo/cache`, records the immutable commit SHA in `stargo.lock`, and makes all public `.star` files available under the `@dice//` label:
+
+```toml
+# stargo.lock
+[[package]]
+name = "dice"
+source = "https://github.com/myorg/stargo_dice"
+tag = "v1.0.0"
+commit = "9f82d1c3a8e947cf8e11a24d8564a2e105e19e2a"
+```

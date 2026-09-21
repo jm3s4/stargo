@@ -1,0 +1,37 @@
+---
+title: mcp
+description: Model Context Protocol tool definitions for LLM integrations.
+---
+
+# mcp
+
+The `mcp` module exposes routes as tools that Claude Desktop, Cursor, and other AI agents can call.
+
+```python
+load("@std//mcp.star", "mcp")
+```
+
+## Exposing tools
+
+Pass `mcp.tool` to an existing route:
+
+```python
+load("@std//route.star", "route")
+load("@std//schema.star", "s")
+load("@std//mcp.star", "mcp")
+
+def get_product(ctx):
+    return 200, {"id": ctx.query["id"], "name": "Tool"}
+
+route.get(
+    "/products",
+    input = {"query": s.object({"id": s.int()})},
+    mcp = mcp.tool(
+        name = "get_product",
+        description = "Fetch product information by ID",
+    ),
+    handler = get_product,
+)
+```
+
+Parameters across `path`, `query`, and `body` are flattened into a single JSON Schema object for LLM hosts automatically.

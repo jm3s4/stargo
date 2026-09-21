@@ -1,0 +1,95 @@
+---
+title: OpenAPI metadata
+description: Global OpenAPI 3.2 document settings, server environments, contact info, and security schemes.
+---
+
+# OpenAPI metadata (`[openapi]`)
+
+The `[openapi]` table configures top-level specification metadata exported by `stargo openapi` and rendered by interactive documentation portals (`@std//ui.star`).
+
+```toml
+[openapi]
+title = "Order Management API"
+version = "2.1.0"
+description = "High-throughput order processing and inventory management service."
+terms_of_service = "https://example.com/terms"
+
+[openapi.contact]
+name = "Platform Team"
+email = "platform@example.com"
+url = "https://example.com/support"
+
+[openapi.license]
+name = "Apache 2.0"
+url = "https://www.apache.org/licenses/LICENSE-2.0.html"
+
+[[openapi.servers]]
+url = "https://api.example.com/v1"
+description = "Production gateway"
+
+[[openapi.servers]]
+url = "http://localhost:8080"
+description = "Local development"
+
+[openapi.security_schemes.bearer_auth]
+type = "http"
+scheme = "bearer"
+bearer_format = "JWT"
+description = "Enter a valid JWT Bearer token"
+```
+
+## `[openapi]` attributes
+
+| Attribute          | Type     | Default                  | Description                                              |
+| :----------------- | :------- | :----------------------- | :------------------------------------------------------- |
+| `title`            | `string` | `telemetry.service_name` | API document title                                       |
+| `version`          | `string` | `"1.0.0"`                | API specification version                                |
+| `description`      | `string` | `""`                     | Top-level summary rendered in Swagger, Scalar, and Redoc |
+| `terms_of_service` | `string` | `""`                     | URL to terms of service                                  |
+
+## Contact
+
+| Section             | Attribute | Type     | Description                   |
+| :------------------ | :-------- | :------- | :---------------------------- |
+| `[openapi.contact]` | `name`    | `string` | Support contact name          |
+| `[openapi.contact]` | `email`   | `string` | Support contact email address |
+| `[openapi.contact]` | `url`     | `string` | Support website URL           |
+
+## License
+
+| Section             | Attribute | Type     | Description                             |
+| :------------------ | :-------- | :------- | --------------------------------------- |
+| `[openapi.license]` | `name`    | `string` | Open source or proprietary license name |
+| `[openapi.license]` | `url`     | `string` | URL to license agreement                |
+
+## Server URLs (`[[openapi.servers]]`)
+
+Declare target environments for client SDK generators and interactive testing consoles. You can define multiple `[[openapi.servers]]` tables using environment variable interpolation:
+
+```toml
+[[openapi.servers]]
+url = "${API_BASE_URL:-http://localhost:8080}"
+description = "Primary API gateway"
+```
+
+## Security schemes (`[openapi.security_schemes]`)
+
+Define reusable authentication schemes under `components.securitySchemes`:
+
+```toml
+[openapi.security_schemes.<name>]
+type = "http"               # "http" | "apiKey" | "oauth2" | "openIdConnect"
+scheme = "bearer"           # Required when type is "http" (e.g. "bearer", "basic")
+bearer_format = "JWT"       # Format hint for documentation viewers
+description = "JWT Token"
+```
+
+These definitions attach directly to route security contracts in Starlark:
+
+```python
+route.get(
+    "/v1/me",
+    security = [{"bearer_auth": []}],
+    handler = get_profile,
+)
+```

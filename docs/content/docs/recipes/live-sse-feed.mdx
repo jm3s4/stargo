@@ -1,0 +1,88 @@
+---
+title: Live SSE feed
+description: Stream real-time Server-Sent Events from Valkey Pub/Sub topics to HTTP clients.
+---
+
+# Live SSE feed
+
+This recipe streams real-time messages from a Valkey Pub/Sub channel to connected HTTP clients using Server-Sent Events (`text/event-stream`).
+
+## 1. Stream listener endpoint
+
+Create an endpoint that subscribes to the channel and passes the iterator to `stream.sse`:
+
+```python
+load("@std//route.star", "route")
+load("@std//valkey.star", "valkey")
+load("@std//stream.star", "stream")
+load("@std//env.star", "env")
+
+broker = valkey.connect(url = env.require("VALKEY_URL"))
+
+def alert_stream_handler(ctx):
+    # Acquire Pub/Sub channel iterator
+    subscription = broker.subscribe("system.alerts")
+
+    # Stream events with periodic heartbeat comments
+    return stream.sse(
+        source = subscription,
+        event = "alert",
+        retry = "3000",
+        heartbeat = "15s",
+    )
+
+route.get(
+    "/alerts/stream",
+    summary = "Subscribe to live system alert stream",
+    handler = alert_stream_handler,
+)
+```
+
+## 2. Event publishing endpoint
+
+Create a route that publishes incoming payloads to the Valkey topic:
+
+```python
+load("@std//schema.star", "s")
+
+AlertPayload = s.object("AlertPayload", {
+    "severity": s.string(enum = ["info", "warn", "critical"]),
+    "message": s.string(min_len = 1),
+}, required = ["severity", "message"])
+
+def publish_alert_handler(ctx):
+    # Publish JSON payload to channel
+    broker.publish("system.alerts", ctx.body)
+    return 201, {"published": True}
+
+route.post(
+    "/alerts",
+    summary = "Publish a new alert",
+    input = {"body": AlertPayload},
+    handler = publish_alert_handler,
+)
+```
+
+## Verification
+
+Connect to the stream endpoint:
+
+```bash
+curl -N -H "Accept: text/event-stream" http://localhost:8080/alerts/stream
+```
+
+Publish an alert from another terminal:
+
+```bash
+curl -X POST http://localhost:8080/alerts \\
+  -H "Content-Type: application/json" \\
+  -d '{"severity": "critical", "message": "High disk utilization on node 3"}'
+```
+
+The listener receives the event immediately:
+
+```text
+event: alert
+retry: 3000
+data: {"message":"High disk utilization on node 3","severity":"critical"}
+```

@@ -1,6 +1,6 @@
-# hclapi docs
+# stargo docs
 
-This repository contains the hclapi documentation site migrated to Rspress 2.
+This repository contains the stargo documentation site migrated to Rspress 2.
 
 ## Development
 

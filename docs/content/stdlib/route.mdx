@@ -1,0 +1,90 @@
+---
+title: route
+description: Route registration, sub-routers, and middleware chaining.
+---
+
+# route
+
+The `route` module registers endpoints on the HTTP server, mounts sub-routers, and configures middleware.
+
+```python
+load("@std//route.star", "route", "router", "app")
+```
+
+## Route registration
+
+The module exports helpers for standard HTTP verbs:
+
+- `route.get(path, handler, input=None, output=None, summary="", tag="", security=[])`
+- `route.post(path, handler, input=None, output=None, summary="", tag="", security=[])`
+- `route.put(path, handler, input=None, output=None, summary="", tag="", security=[])`
+- `route.patch(path, handler, input=None, output=None, summary="", tag="", security=[])`
+- `route.delete(path, handler, input=None, output=None, summary="", tag="", security=[])`
+
+### Example
+
+```python
+load("@std//route.star", "route")
+load("@std//schema.star", "s")
+
+def handle_create(ctx):
+    name = ctx.body["name"]
+    return 201, {"id": 101, "name": name}
+
+route.post(
+    "/items",
+    summary = "Create an item",
+    input = {
+        "body": s.object({
+            "name": s.string(min_len = 2),
+        }, required = ["name"]),
+    },
+    output = {
+        201: s.object({
+            "id": s.int(),
+            "name": s.string(),
+        }),
+    },
+    handler = handle_create,
+)
+```
+
+## Sub-routers
+
+Break large APIs into smaller files with `router.new()`:
+
+```python
+# routes/users.star
+load("@std//route.star", "router")
+
+users = router.new()
+
+def list_users(ctx):
+    return 200, []
+
+users.get("/", handler = list_users)
+```
+
+Mount routers in `main.star`:
+
+```python
+# main.star
+load("@std//route.star", "app")
+load("//routes/users.star", "users")
+
+api = app.new()
+api.mount("/v1/users", users)
+```
+
+## Middleware
+
+Middleware functions wrap handlers. They receive the context and a `next` function:
+
+```python
+def check_header(ctx, next):
+    if not ctx.headers.get("x-app-id"):
+        return 400, {"error": "missing x-app-id header"}
+    return next(ctx)
+
+api.use(check_header)
+```

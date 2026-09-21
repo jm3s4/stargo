@@ -1,0 +1,150 @@
+---
+title: Internationalization (i18n)
+description: Multi-language validation errors, localized Problem Details, Accept-Language negotiation, and custom translation files.
+---
+
+# Internationalization (i18n)
+
+stargo includes an integrated, zero-dependency internationalization engine. It localizes incoming validation violations (`invalid_params`), standard RFC 9457 Problem Details error titles, and engine transport messages.
+
+Language selection is resolved dynamically per HTTP request using the RFC 9110 `Accept-Language` header.
+
+## Configuration
+
+Configure internationalization in the `[i18n]` table of `stargo.toml`:
+
+```toml
+[i18n]
+default_locale = "en"
+locales_dir = "./locales"
+```
+
+| Attribute        | Type     | Default | Description                                                                  |
+| :--------------- | :------- | :------ | :--------------------------------------------------------------------------- |
+| `default_locale` | `string` | `"en"`  | Fallback BCP 47 language tag when negotiation can't match client preferences |
+| `locales_dir`    | `string` | `""`    | Optional local directory containing custom `.toml` translation files         |
+
+## Built-in languages
+
+stargo bundles complete translation dictionaries directly inside the binary:
+
+| Locale tag        | Language                   | File key |
+| :---------------- | :------------------------- | :------- |
+| `en`              | English (Default fallback) | `en`     |
+| `es`              | Spanish                    | `es`     |
+| `de`              | German                     | `de`     |
+| `fr`              | French                     | `fr`     |
+| `it`              | Italian                    | `it`     |
+| `ja`              | Japanese                   | `ja`     |
+| `pt_br` / `pt-BR` | Portuguese (Brazil)        | `pt_br`  |
+| `zh_cn` / `zh-CN` | Chinese (Simplified)       | `zh_cn`  |
+
+## Request language negotiation
+
+On every incoming HTTP request, the engine inspects the client's `Accept-Language` header:
+
+```http
+Accept-Language: es-CO,es;q=0.9,en;q=0.8
+```
+
+The negotiator follows RFC 9110 and RFC 4647 rules:
+
+1. Quality weights (`q`): Preferences are evaluated in descending order of weight.
+2. Direct match: Client tag `es` matches catalog `es`.
+3. Regional fallback: Client tag `es-CO` or `es-MX` falls back to base `es`.
+4. Base-to-Regional expansion: Client tag `pt` expands to available regional `pt_br`.
+5. Explicit rejection (`q=0`): Any language marked with `q=0` (e.g. `fr;q=0`) is strictly skipped.
+6. Default fallback: If no requested languages match available dictionaries, the configured `default_locale` is used.
+
+## Localized error responses
+
+Validation failures returned by `@std//schema.star` emit machine-readable error codes (e.g. `validation.string.min_len`). The engine translates these codes and replaces `{variables}` before serializing the RFC 9457 HTTP 422 Problem Details payload.
+
+### English request (`Accept-Language: en`)
+
+```bash
+curl -H "Accept-Language: en" -X POST http://localhost:8080/users -d '{"name": "A"}'
+```
+
+```json
+{
+  "type": "urn:stargo:error:unprocessable-entity",
+  "title": "Unprocessable Entity",
+  "status": 422,
+  "detail": "Request failed schema validation constraints",
+  "invalid_params": [
+    {
+      "name": "body.name",
+      "code": "validation.string.min_len",
+      "reason": "length must be at least 2 characters"
+    }
+  ]
+}
+```
+
+### Spanish request (`Accept-Language: es`)
+
+```bash
+curl -H "Accept-Language: es" -X POST http://localhost:8080/users -d '{"name": "A"}'
+```
+
+```json
+{
+  "type": "urn:stargo:error:unprocessable-entity",
+  "title": "Entidad No Procesable",
+  "status": 422,
+  "detail": "La solicitud no superó las restricciones del esquema",
+  "invalid_params": [
+    {
+      "name": "body.name",
+      "code": "validation.string.min_len",
+      "reason": "la longitud debe ser de al menos 2 caracteres"
+    }
+  ]
+}
+```
+
+### Japanese request (`Accept-Language: ja`)
+
+```bash
+curl -H "Accept-Language: ja" -X POST http://localhost:8080/users -d '{"name": "A"}'
+```
+
+```json
+{
+  "type": "urn:stargo:error:unprocessable-entity",
+  "title": "処理できないエンティティ",
+  "status": 422,
+  "detail": "リクエストがスキーマのバリデーション制約を満たしていません",
+  "invalid_params": [
+    {
+      "name": "body.name",
+      "code": "validation.string.min_len",
+      "reason": "長さは 2 文字以上である必要があります"
+    }
+  ]
+}
+```
+
+## Custom translation files
+
+If your language is not currently supported, or you want to customize some of the built in translations, you can very easily add your own translation file.
+
+You don't need to define every available message. Just add the keys you want to translate or override. Any keys you don't provide will continue to use the built in translations.
+
+Place a `.toml` file in your configured `locales_dir`, for example `./locales/es.toml`:
+
+```toml
+# locales/es.toml
+
+[messages]
+"problem.not_found.title" = "No encontrado"
+"problem.not_found.detail" = "El recurso solicitado no existe"
+"validation.required" = "Este campo es obligatorio"
+"validation.string.min_len" = "La longitud debe ser de al menos {min} caracteres"
+"validation.number.min" = "Debe ser mayor o igual a {min}"
+```
+
+Translation files are loaded at boot and merged into the engine's message bundle. This means you can override only the messages you need without having to copy the entire translation set.
+
+For a complete list of available message keys, see the English reference file [`internal/i18n/messages/en.toml`](https://github.com/ju4n97/stargo/blob/main/internal/i18n/messages/en.toml).

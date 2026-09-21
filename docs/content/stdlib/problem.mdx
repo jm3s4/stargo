@@ -1,0 +1,54 @@
+---
+title: problem
+description: RFC 9457 Problem Details error constructor.
+---
+
+# problem
+
+The `problem` module creates standardized error objects serialized as `application/problem+json`.
+
+```python
+load("@std//problem.star", "problem")
+load("@std//http.star", "http")
+```
+
+## Constructor
+
+### new
+
+```python
+problem.new(status, detail=None, title=None, type_uri=None, instance=None, **extensions) -> Problem
+```
+
+Builds an error payload. If `title` is omitted, it uses the standard IANA status text. If `type_uri` is omitted, it generates `urn:stargo:error:<slug>`. Extra kwargs are attached as top-level fields.
+
+```python
+def get_user(ctx):
+    user = db.query_one("SELECT * FROM users WHERE id = :id", id = ctx.path["id"])
+    if not user:
+        return problem.new(404, "User does not exist")
+    return 200, user
+```
+
+Output:
+
+```json
+{
+  "type": "urn:stargo:error:not-found",
+  "title": "Not Found",
+  "status": 404,
+  "detail": "User does not exist"
+}
+```
+
+### With validation details
+
+```python
+return problem.new(
+    http.STATUS_UNPROCESSABLE_ENTITY,
+    detail = "Invalid input values",
+    invalid_params = [
+        {"name": "body.email", "reason": "invalid format"},
+    ],
+)
+```

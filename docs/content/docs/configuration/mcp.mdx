@@ -1,0 +1,214 @@
+---
+title: Model Context Protocol (MCP)
+description: Turn deterministic API routes into standardized MCP tools for open-source AI interfaces, IDE extensions, and autonomous agents.
+---
+
+# Model Context Protocol (`[mcp]`)
+
+The [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) is an open standard that enables applications to provide context and tools to LLMs via JSON-RPC 2.0.
+
+stargo acts as a native MCP server. Instead of maintaining duplicate tool declarations or custom Python scripts, stargo exposes your existing HTTP routes as first-class MCP tools. Ingress contracts across path variables, query strings, and request bodies are automatically flattened into a standard JSON Schema `inputSchema` that AI models can invoke directly.
+
+## Arquitecture
+
+stargo functions as the bridge between LLM hosts and backend infrastructure:
+
+```mermaid
+flowchart TD
+    subgraph Hosts["MCP hosts (AI applications and agents)"]
+        direction LR
+        OS1["LibreChat"]
+        OS2["Zed Editor"]
+        OS3["Continue / Roo Code"]
+        PR1["Cursor"]
+        PR2["Claude Desktop"]
+    end
+
+    subgraph Transport["Communication Layer"]
+        STDIO["stdio Transport (Local Subprocess)"]
+        SSE["Streamable HTTP / SSE Transport (Network)"]
+    end
+
+    subgraph StarGo["stargo Engine (MCP Server)"]
+        Router["JSON-RPC 2.0 dispatcher"]
+        Compiler["Contract flattening engine"]
+        VM["Starlark runtime (sandboxed)"]
+    end
+
+    subgraph Infra["Backend Resources"]
+        DB[("PostgreSQL / SQLite")]
+        KV[("Valkey / Redis")]
+        HTTP["Upstream APIs"]
+    end
+
+    Hosts --> Transport
+    Transport --> StarGo
+    StarGo --> Infra
+
+    classDef host fill:#f8fafc,stroke:#64748b,stroke-width:1px,color:#0f172a;
+    classDef transport fill:#f1f5f9,stroke:#475569,stroke-width:1px,color:#0f172a;
+    classDef engine fill:#e0f2fe,stroke:#0284c7,stroke-width:2px,color:#0369a1;
+    classDef infra fill:#f8fafc,stroke:#94a3b8,stroke-width:1px,color:#334155;
+
+    class OS1,OS2,OS3,PR1,PR2 host;
+    class STDIO,SSE transport;
+    class Router,Compiler,VM engine;
+    class DB,KV,HTTP infra;
+```
+
+## Configuration (`stargo.toml`)
+
+Configure the network-attached MCP endpoint in `stargo.toml`:
+
+```toml
+[mcp]
+enabled = true
+path = "/mcp"
+```
+
+| Attribute | Type     | Default  | Description                                                                                                      |
+| :-------- | :------- | :------- | :--------------------------------------------------------------------------------------------------------------- |
+| `enabled` | `bool`   | `false`  | Enables the HTTP Model Context Protocol listener                                                                 |
+| `path`    | `string` | `"/mcp"` | URL mount point for the MCP server. Must start with `/` and contain no query parameters (`?`) or fragments (`#`) |
+
+## Declaring tools in Starlark
+
+Attach `mcp.tool()` to any route definition using the standard library `@std//mcp.star`:
+
+```python
+load("@std//route.star", "route")
+load("@std//schema.star", "s")
+load("@std//mcp.star", "mcp")
+load("//connections.star", "db")
+
+# Parameter validation contract
+OrderSearch = s.object({
+    "customer_id": s.int(min = 1, description = "Unique customer record identifier"),
+    "status": s.string(enum = ["pending", "shipped", "completed"], default = "pending"),
+    "limit": s.int(min = 1, max = 50, default = 10),
+}, required = ["customer_id"])
+
+def find_orders(ctx):
+    cust_id = ctx.query["customer_id"]
+    status = ctx.query.get("status", "pending")
+    limit = ctx.query.get("limit", 10)
+
+    rows = db.query(
+        "SELECT id, total, status FROM orders WHERE customer_id = :c AND status = :s LIMIT :l",
+        c = cust_id,
+        s = status,
+        l = limit,
+    )
+    return 200, rows
+
+route.get(
+    "/orders",
+    summary = "List customer orders",
+    input = {
+        "query": OrderSearch,
+    },
+    mcp = mcp.tool(
+        name = "list_customer_orders",
+        description = "Retrieve order history for a specific customer filtered by fulfillment status.",
+    ),
+    handler = find_orders,
+)
+```
+
+## Ingress contract flattening
+
+HTTP APIs typically separate parameters across multiple coordinates (`path`, `query`, and `body`). The MCP specification, however, mandates a single root JSON Schema object (`inputSchema`).
+
+stargo eliminates manual parameter-mapping glue code. At boot, the runtime merges all route input coordinates into a unified schema:
+
+```mermaid
+flowchart LR
+    subgraph RouteInput["Route input declaration"]
+        P["ctx.path: {id}"]
+        Q["ctx.query: {limit}"]
+        B["ctx.body: {status}"]
+    end
+
+    subgraph Engine["stargo MCP compiler"]
+        Merge["Automatic flattening & coercion"]
+    end
+
+    subgraph Output["MCP tool primitive"]
+        Schema["Single inputSchema (JSON Schema 2020-12)"]
+    end
+
+    P --> Merge
+    Q --> Merge
+    B --> Merge
+    Merge --> Schema
+```
+
+The resulting tool schema exposed to the host model:
+
+```json
+{
+  "name": "list_customer_orders",
+  "description": "Retrieve order history for a specific customer filtered by fulfillment status.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "customer_id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Unique customer record identifier"
+      },
+      "status": {
+        "type": "string",
+        "enum": ["pending", "shipped", "completed"],
+        "default": "pending"
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50,
+        "default": 10
+      }
+    },
+    "required": ["customer_id"]
+  }
+}
+```
+
+When an agent invokes the tool, stargo coerces and routes each field to its expected location (`ctx.query`, `ctx.path`, or `ctx.body`) without runtime translation errors.
+
+## Supported transports
+
+stargo supports both standardized MCP communication transports:
+
+### 1. `stdio` (Standard Input / Output)
+
+Used when stargo runs as a local child process managed by an IDE, desktop client, or CLI agent. Communication takes place over standard UNIX pipes (`stdin` and `stdout`):
+
+```bash
+stargo mcp main.star
+```
+
+### 2. Streamable HTTP / Server-Sent Events (SSE)
+
+Used when stargo runs as a persistent service inside a Docker container, Kubernetes cluster, or bare-metal host. The host connects to the HTTP endpoint configured in `stargo.toml`:
+
+```bash
+curl -N -H "Accept: text/event-stream" http://localhost:8080/mcp
+```
+
+## CLI inspection
+
+List all exposed tools and inspect their compiled JSON Schemas from the terminal:
+
+```bash
+stargo mcp list
+```
+
+Output:
+
+```text
+TOOL NAME              METHOD  PATH            DESCRIPTION
+list_customer_orders   GET     /orders         Retrieve order history for a specific customer.
+create_ticket          POST    /tickets        File a new engineering support incident.
+purge_session          DELETE  /sessions/{id}  Terminate an active user session token.
+```

@@ -1,39 +1,36 @@
 ---
 title: Request lifecycle
-description: Two-phase execution from boot compilation to runtime request dispatch.
+description: Execution phases from boot compilation to runtime request dispatch.
 ---
 
 # Request lifecycle
 
-hclapi operates in two distinct phases: compile-time validation at boot, and fast sequential pipeline execution per request.
+stargo operates across two distinct execution phases: boot-time compilation and runtime request dispatch.
 
-| Phase       | Trigger              | Actions                                                                                             | On failure                                              |
-| :---------- | :------------------- | :-------------------------------------------------------------------------------------------------- | :------------------------------------------------------ |
-| **Boot**    | `hclapi serve` boots | Discovers files, opens connection pools, precompiles Starlark scripts, and caches OpenAPI documents | Halts immediately with a clear terminal diagnostic      |
-| **Request** | HTTP call arrives    | Enforces size limits, validates inputs, executes steps, and streams response                        | Returns an RFC 9457 error payload; server keeps running |
+## Execution phases
 
-## Execution stages
+### Boot phase
 
-1. **Telemetry & trace extraction**
-   - Extracts incoming W3C `traceparent` headers.
-   - Starts a root server span and mounts the panic recovery boundary.
+Triggered when the server process starts:
 
-2. **Payload boundary enforcement**
-   - Reads request body via an `io.LimitReader` bounded by `server.max_body_size`.
-   - Rejects oversized payloads with HTTP 413.
+1. Operational settings are loaded from `stargo.toml`.
+2. `main.star` and imported modules evaluate sequentially on a dedicated Starlark thread.
+3. Declared routes, ingress validation constraints, and egress schemas register into memory.
+4. Named query placeholders (`:param`) compile to driver-specific syntax (`$1`, `?`, `@p1`).
+5. The OpenAPI 3.2 specification compiles into an in-memory document, and a SHA-256 ETag is calculated.
+6. Connection pools open for relational databases and Valkey instances.
+7. Evaluated Starlark modules, functions, and global structures freeze permanently, and the network listener binds the configured port.
 
-3. **Ingress validation & coercion**
-   - Validates path, query, header, and body data against declared constraints.
-   - Rejects violations with RFC 9457 HTTP 422 (or HTTP 400 for malformed JSON).
-   - Coerces valid scalar parameters into native `int64`, `float64`, and `bool` types.
+If a syntax error, invalid schema definition, or unreachable connection is encountered, boot halts immediately with a fatal diagnostic.
 
-4. **Context initialization**
-   - Builds the request-scoped `ctx` object with a frozen reference timestamp.
+### Request phase
 
-5. **Sequential step execution**
-   - Runs declared steps (`sql`, `http`, `valkey`, `starlark`, `go`) one by one.
-   - Emits individual OpenTelemetry child spans for each step and saves results into context.
+Triggered upon receipt of an incoming HTTP request:
 
-6. **Terminal streaming or response**
-   - Reaches a terminal step (`respond`, `stream`, `docs`, `spec`).
-   - Applies
+1. Telemetry extraction: W3C `traceparent` and `tracestate` headers are extracted, and a root OpenTelemetry server span initializes.
+2. Boundary enforcement: The request body is wrapped in an `io.LimitReader` bounded by `server.max_body_size`. Payloads exceeding the threshold halt with HTTP 413.
+3. Ingress validation: Parameters are checked against declared schema constraints. Valid string scalars coerce to native Go types (`int64`, `float64`, `bool`). Violations halt with RFC 9457 HTTP 422.
+4. Context allocation: A request context (`ctx`) is allocated, recording frozen timestamps and normalized request dictionaries.
+5. Handler dispatch: The registered Starlark function executes using a pooled `*starlark.Thread`.
+6. Driver execution: Database queries, cache lookups, and outbound HTTP calls execute in native Go code.
+7. Response resolution: The handler returns an HTTP status and payload. Egress schemas strip undeclared fields before the payload streams to the socket.

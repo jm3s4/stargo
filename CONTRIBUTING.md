@@ -1,95 +1,58 @@
-# Contributing to hclapi
+# Contributing to stargo
 
-It's recommended that you read the [documentation](https://ju4n97.github.io/hclapi/) for architecture and behavior. This project follows standard [Effective Go](https://go.dev/doc/effective_go) idioms to keep the codebase simple, fast, and easy to maintain.
+Thanks for considering contributing to stargo.
 
-## Development
+The main goal is to keep the runtime fast, simple, and boring to operate. It mostly follows [Effective Go](https://go.dev/doc/effective_go) principles. If you've read through the codebase, you probably noticed that complex abstractions, heavy dependency trees, or layers of factories are avoided as much as possible. If something can be done in 20 lines of clear, standard Go, is preferred that over engineering a new interface or generic helper.
 
-Tasks are available in the [Taskfile](Taskfile.yaml):
+Please read this brief guide before opening a PR.
 
-- `task test`: Run unit test suite
-- `task lint`: Run linters and static checks
-- `task build`: Compile the CLI binary
+## Things to keep in mind
 
-## Testing
+### Starlark is for logic, Go is for heavy lifting
 
-Prefer tests that exercise behavior through the public API:
+Starlark handles routing, parameter mapping, schema contracts, and conditionals. Go handles the raw socket limits, connection pools, crypto, and JSON encoding. Don't write heavy loops or math in Starlark when Go can do it natively.
 
-```go
-hclContent := `
-server {
-  host = "127.0.0.1"
-  port = 8080
-}
+### Freezing semantics are fundamental
 
-route "GET /users" {
-  respond {
-    status = 200
-    body   = { ok = true }
-  }
-}
-`
+Starlark scripts run once when the server boots, and then everything is frozen in immutable memory. This is how lock-free concurrency across goroutines is obtained. Never introduce global mutable Go state that Starlark handlers can alter at request time without thread safety.
 
-m, err := hclapi.Parse(hclContent)
-if err != nil {
-    t.Fatal(err)
-}
+### Comments matter
 
-app, err := hclapi.New(m)
-if err != nil {
-    t.Fatal(err)
-}
-t.Cleanup(func() { _ = app.Close() })
+- <https://go.dev/blog/godoc>
 
-req := httptest.NewRequest(http.MethodGet, "/users", http.NoBody)
-rec := httptest.NewRecorder()
+## Setting up your environment
 
-app.ServeHTTP(rec, req)
+This project uses [Taskfile](https://taskfile.dev).
 
-if rec.Code != http.StatusOK {
-    t.Fatalf("status = %d; want %d", rec.Code, http.StatusOK)
-}
-```
+## The `stargo.pyi` rule
 
-Use `httptest` for HTTP behavior. Integration tests with external dependencies (e.g. Valkey, PostgreSQL) are co-located using the `integration` build tag (`//go:build integration`) and run via Testcontainers.
+- [README.md](./internal/stub/README.md)
 
-## Code
+## Pull requests and commits
 
-Prefer simple, concrete Go:
-
-- Add an interface only when the consuming code needs one.
-- Keep dependencies explicit. Avoid unnecessary layers, factories, repositories, service objects, event buses, or dependency-injection abstractions.
-- Keep runtime configuration immutable after loading.
-- Document code with GoDoc comments, including unexported functions, methods, and tests. Only omit comments for excessive or repetitive struct properties.
-
-## Changes
-
-Keep pull requests small and focused. Show the behavior in code or tests rather than explaining it at length.
-
-Commit messages use Conventional Commits with the purpose of automated changelog generation:
+- **Keep PRs small:** It's easier to review a PR that does one thing well than a massive 800-line diff touching five subsystems.
+- **Add tests:** If you fix a bug, write a test showing the bug and how your code fixes it. If you add a feature, test the happy path and the edge cases.
+- **Commit style:** Try to follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) so release notes can be generated automatically:
 
 ```text
-feat(engine): add HTTP step
-fix(manifest): reject duplicate routes
-test(engine): cover invalid query parameters
-chore: update dependencies
+feat(sql): add connection max lifetime support
+fix(server): handle ipv6 host bindings properly
+test(stream): add keep-alive heartbeat test
+docs(env): update typed getter examples
 ```
 
-Breaking changes use `!`:
+If it's a breaking change, add an exclamation mark:
 
 ```text
-feat(engine)!: change step syntax
+feat(schema)!: change float multiple_of validation behavior
 ```
 
-Include migration details in the commit body or footer.
+## Using AI tools
 
-## AI
+AI has taken the fun out of software development, but it's still fine to use it for boilerplate, writing test tables, or refactoring as long as you don't "vibe code" and dump a 500-line unreviewed AI hallucination into a PR. You are responsible for every line of code you submit. If the code introduces unnecessary interfaces, leaks memory, or ignores context cancellation, you will be expected to address it during the code review. Make sure you understand the code you're submitting.
 
-AI tools are allowed for bounded engineering work such as code generation, test generation, refactoring, documentation, and other mechanical tasks.
-
-Vibe coding is discouraged. Don't use AI to generate large or complex changes that you have not designed, reviewed, tested, and understood yourself. Architectural decisions and non-trivial behavior should be reasoned about by the contributor first.
-
-Also, avoid committing editor, IDE, or AI-tool configuration such as `.vscode/`, `.zed/`, `.cursor/`, or `CLAUDE.md`. These files are typically personal or machine-specific and should not become part of the project's source of truth.
+Also, please don't commit your personal editor or AI config files (like `.cursor/`, `.vscode/`, or `CLAUDE.md`).
 
 ## License
 
-By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).
+By contributing to stargo, you agree that your code will be licensed under the project's [MIT License](LICENSE).

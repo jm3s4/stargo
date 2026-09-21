@@ -1,0 +1,122 @@
+---
+title: JWT authentication
+description: Protect routes, verify Bearer tokens, query database profiles, and declare OpenAPI security schemes.
+---
+
+# JWT authentication
+
+This recipe demonstrates token validation, database profile retrieval, and OpenAPI 3.2 security scheme configuration.
+
+## 1. Configure the security scheme in stargo.toml
+
+Define a global Bearer security scheme in `stargo.toml`:
+
+```toml
+[openapi.security_schemes.bearer_auth]
+type = "http"
+scheme = "bearer"
+bearer_format = "JWT"
+description = "Enter a valid JWT Bearer token"
+```
+
+## 2. Implement the authentication guard
+
+Create a reusable authentication guard function in `routes/auth.star`:
+
+```python
+load("@std//jwt.star", "jwt")
+load("@std//problem.star", "problem")
+load("@std//http.star", "http")
+load("@std//env.star", "env")
+load("//connections.star", "db")
+
+JWT_SECRET = env.require("JWT_SECRET")
+
+def authenticate(ctx):
+    token = ctx.bearer_token()
+    if not token:
+        return None, problem.new(http.STATUS_UNAUTHORIZED, "Missing or malformed Bearer token")
+
+    claims, err = jwt.verify(token, secret = JWT_SECRET, algorithms = ["HS256"])
+    if err:
+        return None, problem.new(http.STATUS_UNAUTHORIZED, err)
+
+    user = db.query_one("SELECT id, email, role, is_active FROM users WHERE id = :id", id = claims["sub"])
+    if not user:
+        return None, problem.new(http.STATUS_UNAUTHORIZED, "User account no longer exists")
+
+    if not user["is_active"]:
+        return None, problem.new(http.STATUS_FORBIDDEN, "User account is suspended")
+
+    return user, None
+```
+
+## 3. Protect routes and declare security contracts
+
+Attach the authentication guard and link the `security` scheme to the endpoint:
+
+```python
+load("@std//route.star", "route")
+load("@std//schema.star", "s")
+load("@std//problem.star", "problem")
+load("//routes/auth.star", "authenticate")
+
+Profile = s.object("UserProfile", {
+    "id": s.int(),
+    "email": s.string(format = "email"),
+    "role": s.string(),
+})
+
+def profile_handler(ctx):
+    user, err = authenticate(ctx)
+    if err:
+        return err
+
+    return 200, user
+
+route.get(
+    "/v1/me",
+    summary = "Get current user profile",
+    tag = "users",
+    security = [{"bearer_auth": []}],
+    output = {
+        200: Profile,
+        401: problem.new(401),
+        403: problem.new(403),
+    },
+    handler = profile_handler,
+)
+```
+
+## Verification
+
+Requests without a Bearer token halt with HTTP 401:
+
+```bash
+curl -i http://localhost:8080/v1/me
+```
+
+```http
+HTTP/1.1 401 Unauthorized
+Content-Type: application/problem+json
+
+{
+  "type": "urn:stargo:error:unauthorized",
+  "title": "Unauthorized",
+  "status": 401,
+  "detail": "Missing or malformed Bearer token"
+}
+```
+
+Requests with a valid token return the database record:
+
+```bash
+curl -i http://localhost:8080/v1/me -H "Authorization: Bearer <valid_token>"
+```
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+{"email":"user@example.com","id":42,"role":"member"}
+```

@@ -1,0 +1,43 @@
+---
+title: uuid
+description: RFC 9562 UUIDv4 and time-ordered UUIDv7 generation.
+---
+
+# uuid
+
+The `uuid` module creates and checks Universally Unique Identifiers.
+
+```python
+load("@std//uuid.star", "uuid")
+```
+
+## Functions
+
+### v7
+
+```python
+uuid.v7() -> string
+```
+
+Generates a time-ordered UUIDv7. Because the timestamp sits in the high bits, these keys sort cleanly in database B-Tree indexes.
+
+```python
+order_id = uuid.v7()
+# "0191eb5a-7360-7a09-9fd8-fa76b2512f6b"
+```
+
+### v4
+
+```python
+uuid.v4() -> string
+```
+
+Generates a random UUIDv4.
+
+### is_valid
+
+```python
+uuid.is_valid(string) -> bool
+```
+
+Validates UUID format.
