@@ -1,0 +1,59 @@
+---
+title: random
+description: Pseudo-random numbers, range selections, and list shuffling.
+---
+
+# random
+
+The `random` module provides pseudo-random number generation for simulations, dice rolls, and jitter calculations. Backed by Go's `math/rand/v2`.
+
+```python
+load("@std//random.star", "random")
+```
+
+## Functions
+
+### int
+
+```python
+random.int(min, max) -> int
+```
+
+Returns a random integer between `min` and `max` inclusive:
+
+```python
+die = random.int(1, 6)
+port = random.int(10000, 20000)
+```
+
+### float
+
+```python
+random.float() -> float
+```
+
+Returns a random float in `[0.0, 1.0)`.
+
+### choice
+
+```python
+random.choice(list) -> any
+```
+
+Picks a single element from a list:
+
+```python
+server = random.choice(["node-a", "node-b", "node-c"])
+```
+
+### shuffle
+
+```python
+random.shuffle(list) -> list
+```
+
+Returns a shuffled copy of a list:
+
+```python
+deck = random.shuffle([1, 2, 3, 4, 5])
+```

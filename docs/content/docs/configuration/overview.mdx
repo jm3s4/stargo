@@ -1,0 +1,119 @@
+---
+title: Configuration
+description: Complete annotated app.new() configuration reference, timeouts, limits, and CORS policies.
+---
+
+# Configuration (`app.new`)
+
+stargo doesn't require an external configuration file. All operational limits, socket timeouts, TLS settings, CORS policies, telemetry exporters, and OpenAPI specification metadata are declared directly in Starlark within `app.new()`.
+
+Environment variables are read dynamically using `@std//env.star`.
+
+## Annotated `app.new()` reference
+
+Here is a complete configuration call demonstrating every available option:
+
+```python
+load("@std//app.star", "app")
+load("@std//env.star", "env")
+
+api = app.new(
+    # ==============================================================================
+    # OpenAPI specification metadata
+    # ==============================================================================
+    title = "Storefront API",
+    version = "1.0.0",
+    description = "Production order processing gateway",
+
+    # ==============================================================================
+    # Server listener and network socket boundaries
+    # ==============================================================================
+    host = env.get("HOST", "127.0.0.1"),
+    port = env.int("PORT", default = 8080),
+    max_body_size = "10MB",                  # Payloads exceeding this return HTTP 413
+    read_header_timeout = "5s",              # Header read limit
+    read_timeout = "60s",                    # Request read limit
+    write_timeout = "15s",                   # Response write limit
+    idle_timeout = "120s",                   # Keep-alive socket idle timeout
+    shutdown_timeout = "10s",                # Graceful SIGTERM drain period
+
+    # ==============================================================================
+    # TLS 1.3 listener termination
+    # ==============================================================================
+    tls = {
+        "enabled": False,
+        "cert_file": "/etc/ssl/certs/server.crt",
+        "key_file": "/etc/ssl/private/server.key",
+    },
+
+    # ==============================================================================
+    # Cross-Origin Resource Sharing (CORS)
+    # ==============================================================================
+    cors = {
+        "enabled": True,
+        "origins": env.list("CORS_ORIGINS", default = ["*"]),
+        "methods": ["GET", "POST", "PUT", "PATCH", "DELETE"],
+        "headers": ["Authorization", "Content-Type"],
+        "credentials": False,                # Cannot be True if origin is "*"
+        "max_age": "1h",
+    },
+
+    # ==============================================================================
+    # Telemetry and structured access logging
+    # ==============================================================================
+    telemetry = {
+        "service_name": "storefront-api",
+        "environment": env.get("APP_ENV", "production"),
+        "log_level": env.get("LOG_LEVEL", "info"),
+        "log_format": "json",                # "json" or "text"
+        "otlp_endpoint": env.get("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
+        "otlp_protocol": "grpc",             # "grpc" or "http"
+        "otlp_sample_rate": 1.0,
+        "redact": ["password", "token", "authorization", "credit_card"],
+    },
+
+    # ==============================================================================
+    # Internationalization (i18n)
+    # ==============================================================================
+    i18n = {
+        "default_locale": "en",
+        "locales_dir": "./locales",
+    },
+
+    # ==============================================================================
+    # Extended OpenAPI metadata
+    # ==============================================================================
+    openapi = {
+        "terms_of_service": "https://example.com/terms",
+        "contact": {
+            "name": "API Support",
+            "email": "support@example.com",
+            "url": "https://example.com",
+        },
+        "license": {
+            "name": "MIT",
+            "url": "https://opensource.org/licenses/MIT",
+        },
+        "servers": [
+            {"url": "https://api.example.com", "description": "Production gateway"},
+        ],
+        "security_schemes": {
+            "bearer_auth": {
+                "type": "http",
+                "scheme": "bearer",
+                "bearer_format": "JWT",
+                "description": "Enter Bearer token",
+            },
+        },
+    },
+)
+```
+
+## CLI overrides
+
+It's possible to override network addresses, ports, and log settings at runtime without modifying Starlark scripts:
+
+```bash
+# Overrides whatever is declared in app.new()
+stargo serve main.star --host 0.0.0.0 --port 9000 --log-level debug --log-format json
+```

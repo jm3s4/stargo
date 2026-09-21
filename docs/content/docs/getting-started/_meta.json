@@ -1,0 +1,22 @@
+[
+  {
+    "type": "file",
+    "name": "installation",
+    "label": "Installation"
+  },
+  {
+    "type": "file",
+    "name": "quickstart",
+    "label": "Quickstart"
+  },
+  {
+    "type": "file",
+    "name": "ide-setup",
+    "label": "IDE setup"
+  },
+  {
+    "type": "file",
+    "name": "deployment",
+    "label": "Deployment and build"
+  }
+]

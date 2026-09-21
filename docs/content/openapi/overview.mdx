@@ -1,46 +1,55 @@
 ---
 title: OpenAPI overview
-description: How hclapi compiles strict OpenAPI 3.1 specifications from your HCL manifests.
+description: Boot-time specification compilation, contract reflection, and zero-drift documentation.
 ---
 
 # OpenAPI overview
 
-hclapi inspects your manifests at boot to compile a strict **OpenAPI 3.1** specification.
+stargo inspects route definitions and schemas during the boot phase to compile a strict OpenAPI 3.2 specification directly in memory.
 
-You don't need to maintain separate YAML files, write code annotations, or run external generators. Your HCL manifest is the single source of truth for both runtime execution and API documentation.
-
-There aren't any hidden routes. If a specification document or interactive viewer is exposed by your service, you declare it explicitly as a `route` block using a `spec` or `docs` step.
+Specification generation requires no code annotations, external CLI tools, or build-step generators. The schema models used for runtime ingress validation and egress masking serve as the direct source of truth for the OpenAPI catalog.
 
 ## Specification mapping
 
-The compiler maps every manifest element directly into the OpenAPI 3.1 document tree:
+The compiler maps route declarations directly into the OpenAPI 3.2 document structure:
 
-| Manifest element                   | OpenAPI 3.1 mapping                                                 |
-| :--------------------------------- | :------------------------------------------------------------------ |
-| `route "POST /users/{id}"`         | `paths["/users/{id}"]["post"]`                                      |
-| `summary = "..."`                  | `operation.summary`                                                 |
-| `tag = "..."`                      | `operation.tags`                                                    |
-| `request.path` fields              | Path parameters (`in: path`, `required: true`)                      |
-| `request.query` fields             | Query parameters (`in: query`) with bounds and defaults             |
-| `request.headers` fields           | Header parameters (`in: header`) with formats                       |
-| `request.body = User`              | `requestBody.content["application/json"].schema` (`$ref`)           |
-| `respond { schema = "User" }`      | Response `$ref` under HTTP 200                                      |
-| `respond { schema = "[]User" }`    | Array response wrapping the target schema `$ref`                    |
-| `step "sql" { catch "23505" ... }` | HTTP 409 response pointing to `#/components/schemas/ProblemDetails` |
-| Schema validation rules            | Automatic HTTP 422 response pointing to `ProblemDetails`            |
-| `hidden = true`                    | Excluded completely from the specification catalog                  |
+| Manifest coordinate              | OpenAPI 3.2 mapping                                          |
+| :------------------------------- | :----------------------------------------------------------- |
+| `route.get("/users/{id}", ...)`  | `paths["/users/{id}"]["get"]`                                |
+| `summary = "..."`                | `operation.summary`                                          |
+| `tag = "..."`                    | `operation.tags`                                             |
+| `input["path"]` fields           | Path parameters (`in: path`, `required: true`)               |
+| `input["query"]` fields          | Query parameters (`in: query`) with defaults and constraints |
+| `input["header"]` fields         | Header parameters (`in: header`)                             |
+| `input["body"] = schema`         | `requestBody.content["application/json"].schema`             |
+| `output[200] = schema`           | Response schema under HTTP 200                               |
+| `output[404] = problem.new(404)` | Response referencing `#/components/schemas/ProblemDetails`   |
+| Route validation rules           | Automatic HTTP 422 response referencing `ProblemDetails`     |
+| `security = [...]`               | Operation-level `security` requirements                      |
 
-## Catalog exclusion
+## Schema reflection and references
 
-Routes configured with a `docs` or `spec` step are automatically excluded from the generated operations catalog. This prevents internal documentation viewers from polluting client SDKs.
+Object schemas define whether they appear as reusable components or inlined definitions:
 
-## Client SDK generation
+- Named schemas (`s.object("User", {...})`): Registered under `#/components/schemas/User` and referenced via `$ref`.
+- Anonymous schemas (`s.object({...})`): Inlined directly into the operation parameter or response body.
 
-Because hclapi produces strict OpenAPI 3.1 documents, you can feed exported specifications directly into modern code generators:
+## Internal route exclusion
 
-| Language            | Recommended tools                                 |
-| :------------------ | :------------------------------------------------ |
-| **TypeScript / JS** | `openapi-typescript`, `hey-api`, or `orval`       |
-| **Python**          | `datamodel-code-generator` or `openapi-generator` |
-| **Go**              | `oapi-codegen`                                    |
-| **Rust**            | `progenitor`                                      |
+Routes serving interactive documentation portals or raw OpenAPI specifications are automatically excluded from the generated operations catalog. Internal tooling endpoints do not pollute generated client SDKs.
+
+## Streaming chunk contracts with itemSchema
+
+In OpenAPI 3.2, streaming media types (`text/event-stream` and `application/x-ndjson`) document the schema of individual streaming events or records natively using the `itemSchema` keyword rather than unformatted string descriptions.
+
+When an endpoint defines a streaming response with an attached schema model, stargo compiles it into an `itemSchema` definition:
+
+```yaml
+responses:
+  "200":
+    description: Live event stream
+    content:
+      text/event-stream:
+        itemSchema:
+          $ref: "#/components/schemas/Alert"
+```

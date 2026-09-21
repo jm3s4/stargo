@@ -1,16 +1,22 @@
 [
   {
-    "type": "section-header",
-    "label": "Getting started"
-  },
-  "index",
-  "why",
-  "installation",
-  "quickstart",
-  {
     "type": "file",
-    "name": "patterns",
-    "label": "Patterns"
+    "name": "introduction",
+    "label": "Introduction"
+  },
+  {
+    "type": "dir",
+    "name": "getting-started",
+    "label": "Getting started",
+    "collapsible": true,
+    "collapsed": false
+  },
+  {
+    "type": "dir",
+    "name": "configuration",
+    "label": "Configuration",
+    "collapsible": true,
+    "collapsed": false
   },
   {
     "type": "dir",
@@ -21,15 +27,15 @@
   },
   {
     "type": "dir",
-    "name": "manifest",
-    "label": "Manifest",
+    "name": "extensibility",
+    "label": "Extensibility",
     "collapsible": true,
     "collapsed": false
   },
   {
     "type": "dir",
-    "name": "steps",
-    "label": "Pipeline steps",
+    "name": "recipes",
+    "label": "Recipes",
     "collapsible": true,
     "collapsed": false
   }

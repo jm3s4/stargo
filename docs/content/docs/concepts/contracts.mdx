@@ -1,0 +1,79 @@
+---
+title: Contracts and validation
+description: Ingress validation, scalar coercion, egress response masking, and JSON Schema 2020-12 parity.
+---
+
+# Contracts and validation
+
+stargo enforces data boundaries using Ingress and Egress contracts declared on route definitions.
+
+## Ingress contracts
+
+Ingress contracts validate data across four coordinates: `path`, `query`, `header`, and `body`.
+
+```python
+load("@std//route.star", "route")
+load("@std//schema.star", "s")
+
+route.post(
+    "/users/{id}",
+    input = {
+        "path": {
+            "id": s.int(min = 1),
+        },
+        "query": {
+            "send_email": s.bool(default = False),
+        },
+        "header": {
+            "x-tenant-id": s.string(format = "uuid"),
+        },
+        "body": s.object("UpdateUserRequest", {
+            "email": s.string(format = "email"),
+            "role": s.string(enum = ["admin", "member"]),
+        }, required = ["email"]),
+    },
+    handler = update_user,
+)
+```
+
+### Automatic scalar coercion
+
+HTTP path parameters and query strings arrive as raw text. The engine validates and coerces them into Go native types before passing them to the handler:
+
+- `s.int()`: Coerced to Go `int64`.
+- `s.float()`: Coerced to Go `float64`.
+- `s.bool()`: Coerced to Go `bool` (`"true"`, `"false"`, `"1"`, `"0"`).
+
+Downstream SQL drivers receive typed integers and booleans, avoiding cast failures on databases with strict type systems.
+
+## Egress contracts
+
+Egress contracts map HTTP status codes to expected response schemas:
+
+```python
+UserResponse = s.object("UserResponse", {
+    "id": s.int(),
+    "email": s.string(),
+    "role": s.string(),
+})
+
+route.get(
+    "/users/{id}",
+    output = {
+        200: UserResponse,
+        404: problem.new(404),
+    },
+    handler = get_user,
+)
+```
+
+### Field masking
+
+When an egress schema is attached to a status code, stargo strips undeclared fields from the outgoing payload. If a database query returns internal columns (such as `password_hash`, `salt`, or `internal_notes`), those fields are excluded from JSON serialization.
+
+## Schema naming and OpenAPI references
+
+The declaration syntax controls whether an object schema becomes a reusable component reference or an inlined structure in OpenAPI:
+
+- Named schemas (`s.object("User", {...})`): Registered in `#/components/schemas/User` and referenced via `$ref`.
+- Anonymous schemas (`s.object({...})`): Inlined directly into the parent operation definition.

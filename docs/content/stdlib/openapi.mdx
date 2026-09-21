@@ -1,0 +1,93 @@
+---
+title: openapi
+description: OpenAPI 3.2 specification endpoints and embedded interactive portals.
+---
+
+# openapi
+
+The `@std//openapi.star` module serves the compiled OpenAPI 3.2 document and mounts interactive documentation viewers. It requires zero external build steps or cloud dependencies.
+
+```python
+load("@std//openapi.star", "openapi")
+```
+
+## Raw specification endpoints
+
+Expose live OpenAPI specifications in JSON or YAML format. These endpoints calculate an in-memory SHA-256 ETag at boot and return HTTP 304 Not Modified when clients send a matching `If-None-Match` header:
+
+```python
+load("@std//app.star", "app")
+load("@std//openapi.star", "openapi")
+
+api = app.new(title = "Storefront API", version = "2.0.0")
+
+# Raw JSON specification endpoint
+api.get("/openapi.json", handler = openapi.json())
+
+# Raw YAML specification endpoint
+api.get("/openapi.yaml", handler = openapi.yaml())
+```
+
+## Interactive documentation portals
+
+stargo bundles four documentation portals directly inside the binary. They read the in-memory specification without external CDN dependencies:
+
+### Scalar
+
+```python
+openapi.scalar(spec_url="/openapi.json", title="API Reference")
+```
+
+Mounts the Scalar interactive documentation viewer:
+
+```python
+api.get("/docs", handler = openapi.scalar())
+```
+
+### Swagger UI
+
+```python
+openapi.swagger(spec_url="/openapi.json", title="Swagger UI")
+```
+
+Mounts the Swagger UI testing console:
+
+```python
+api.get("/swagger", handler = openapi.swagger())
+```
+
+### Redoc
+
+```python
+openapi.redoc(spec_url="/openapi.json", title="Redoc")
+```
+
+Mounts the Redoc three-panel documentation reader:
+
+```python
+api.get("/redoc", handler = openapi.redoc())
+```
+
+### Stoplight Elements
+
+```python
+openapi.elements(spec_url="/openapi.json", title="Elements")
+```
+
+Mounts the Stoplight Elements component viewer:
+
+```python
+api.get("/elements", handler = openapi.elements())
+```
+
+## Custom HTML template
+
+Render custom portals using standard Go HTML templates:
+
+```python
+api.get("/portal", handler = openapi.custom(
+    template = "<html><title>{{ .Title }}</title><body>Custom Portal: {{ .SpecURL }}</body></html>",
+    spec_url = "/openapi.json",
+    title = "Developer Portal",
+))
+```

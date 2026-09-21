@@ -1,0 +1,82 @@
+[
+  {
+    "type": "file",
+    "name": "app",
+    "label": "app"
+  },
+  {
+    "type": "file",
+    "name": "schema",
+    "label": "schema"
+  },
+  {
+    "type": "file",
+    "name": "sql",
+    "label": "sql"
+  },
+  {
+    "type": "file",
+    "name": "openapi",
+    "label": "openapi"
+  },
+  {
+    "type": "file",
+    "name": "http",
+    "label": "http"
+  },
+  {
+    "type": "file",
+    "name": "stream",
+    "label": "stream"
+  },
+  {
+    "type": "file",
+    "name": "problem",
+    "label": "problem"
+  },
+  {
+    "type": "file",
+    "name": "env",
+    "label": "env"
+  },
+  {
+    "type": "file",
+    "name": "uuid",
+    "label": "uuid"
+  },
+  {
+    "type": "file",
+    "name": "crypto",
+    "label": "crypto"
+  },
+  {
+    "type": "file",
+    "name": "encoding",
+    "label": "encoding"
+  },
+  {
+    "type": "file",
+    "name": "time",
+    "label": "time"
+  },
+  {
+    "type": "file",
+    "name": "math",
+    "label": "math"
+  },
+  {
+    "type": "file",
+    "name": "json",
+    "label": "json"
+  },
+  {
+    "type": "file",
+    "name": "random",
+    "label": "random"
+  },
+  {
+    "type": "file",
+    "name": "regex",
+    "label": "regex"
+  }
+]

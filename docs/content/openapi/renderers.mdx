@@ -1,94 +1,50 @@
 ---
 title: Interactive renderers
-description: Built-in documentation UI viewers and custom HTML templates.
+description: Embedded documentation portals for Scalar, Swagger UI, Redoc, and Stoplight Elements.
 ---
 
 # Interactive renderers
 
-hclapi embeds four documentation viewers directly into the binary. You can mount them by adding a `docs` step to any route.
+stargo embeds documentation portals directly inside the binary. The renderers read the in-memory specification without external asset hosting or internet access.
 
-## Built-in renderers
+## Mounting viewers
 
-### 1. Scalar
+Use `@std//openapi.star` to mount viewers on any route:
 
-```hcl
-route "GET /docs" {
-  docs {
-    renderer = "scalar"
-    spec_url = "/openapi.json"
-  }
-}
+```python
+load("@std//app.star", "app")
+load("@std//openapi.star", "openapi")
+
+api = app.new(title = "Production API", version = "1.0.0")
+
+# Raw specification endpoints
+api.get("/openapi.json", handler = openapi.json())
+api.get("/openapi.yaml", handler = openapi.yaml())
+
+# Interactive documentation portals
+api.get("/docs", handler = openapi.scalar(spec_url = "/openapi.json"))
+api.get("/swagger", handler = openapi.swagger(spec_url = "/openapi.json"))
+api.get("/redoc", handler = openapi.redoc(spec_url = "/openapi.json"))
+api.get("/elements", handler = openapi.elements(spec_url = "/openapi.json"))
 ```
 
-### 2. Swagger UI
+## ETag validation
 
-```hcl
-route "GET /swagger" {
-  docs {
-    renderer = "swagger"
-    spec_url = "/openapi.json"
-  }
-}
+Specification endpoints compute a SHA-256 ETag of the document at boot. Requests sending a matching `If-None-Match` header receive an immediate HTTP 304 Not Modified response, avoiding redundant data transfers.
+
+## Custom HTML template
+
+Custom branding can be provided via Go HTML template strings:
+
+```python
+api.get("/portal", handler = openapi.custom(
+    template = "<html><title>{{ .Title }}</title><body><h1>Portal</h1><p>{{ .SpecURL }}</p></body></html>",
+    spec_url = "/openapi.json",
+    title = "Developer Portal",
+))
 ```
 
-### 3. Redoc
+Templates receive two variables:
 
-```hcl
-route "GET /redoc" {
-  docs {
-    renderer = "redoc"
-    spec_url = "/openapi.json"
-  }
-}
-```
-
-### 4. Stoplight Elements
-
-```hcl
-route "GET /elements" {
-  docs {
-    renderer = "elements"
-    spec_url = "/openapi.json"
-  }
-}
-```
-
-## Custom HTML templates
-
-If you need custom branding or corporate navigation wrappers, point `template` to your own HTML file:
-
-```hcl
-route "GET /portal" {
-  docs {
-    template = "./templates/portal.html"
-    spec_url = "/openapi.json"
-    title    = "Developer Portal"
-  }
-}
-```
-
-## Template variables
-
-Custom HTML templates use Go's standard `html/template` engine and have access to these variables:
-
-| Variable         | Description                       | Example value      |
-| :--------------- | :-------------------------------- | :----------------- |
-| `{{ .Title }}`   | Configured document title         | `"Storefront API"` |
-| `{{ .SpecURL }}` | Path to the OpenAPI specification | `"/openapi.json"`  |
-
-An example minimal template:
-
-```html
-<!doctype html>
-<html>
-  <head>
-    <title>{{ .Title }}</title>
-  </head>
-  <body>
-    <h1>{{ .Title }}</h1>
-    <p>
-      Specification available at <a href="{{ .SpecURL }}">{{ .SpecURL }}</a>
-    </p>
-  </body>
-</html>
-```
+- `{{ .Title }}`: Configured portal title string.
+- `{{ .SpecURL }}`: Path to the OpenAPI specification endpoint.

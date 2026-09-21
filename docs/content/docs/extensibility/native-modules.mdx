@@ -1,0 +1,122 @@
+---
+title: Native Go modules
+description: Extend stargo by registering custom Go modules callable directly inside Starlark handlers.
+---
+
+# Native Go modules
+
+Native Go modules provide the extension mechanism for running custom Go code inside stargo. Modules are registered on the engine in Go and imported in Starlark using the `@native//` namespace.
+
+Native modules provide typed parameter unpacking, positional and keyword arguments, and runtime type checking.
+
+## Creating a native module in Go
+
+A native module is a `starlark.StringDict` mapping function names to `starlark.Builtin` implementations:
+
+```go
+package main
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/ju4n97/stargo"
+	"github.com/stripe/stripe-go/v78"
+	"github.com/stripe/stripe-go/v78/charge"
+	"go.starlark.net/starlark"
+)
+
+func main() {
+	stripeModule := starlark.StringDict{
+		"charge": starlark.NewBuiltin("charge", builtinStripeCharge),
+	}
+
+	app, err := stargo.New("main.star",
+		stargo.WithNativeModule("stripe", stripeModule),
+	)
+	if err != nil {
+		panic(err)
+	}
+	defer app.Close()
+
+	http.ListenAndServe(":8080", app)
+}
+
+func builtinStripeCharge(
+	thread *starlark.Thread,
+	b *starlark.Builtin,
+	args starlark.Tuple,
+	kwargs []starlark.Tuple,
+) (starlark.Value, error) {
+	var amount int
+	var currency string
+
+	if err := starlark.UnpackArgs(
+		b.Name(),
+		args,
+		kwargs,
+		"amount",
+		&amount,
+		"currency?",
+		&currency,
+	); err != nil {
+		return nil, err
+	}
+
+	if currency == "" {
+		currency = "usd"
+	}
+
+	params := &stripe.ChargeParams{
+		Amount:   stripe.Int64(int64(amount)),
+		Currency: stripe.String(currency),
+	}
+
+	ch, err := charge.New(params)
+	if err != nil {
+		return nil, err
+	}
+
+	res := starlark.NewDict(2)
+	res.SetKey(starlark.String("id"), starlark.String(ch.ID))
+	res.SetKey(starlark.String("paid"), starlark.Bool(ch.Paid))
+
+	return res, nil
+}
+```
+
+## Using the native module in Starlark
+
+Import functions using `@native//<module_name>`:
+
+```python
+load("@native//stripe", "charge")
+load("@std//route.star", "route")
+load("@std//schema.star", "s")
+
+def checkout_handler(ctx):
+    payment = charge(
+        amount = ctx.body["amount"],
+        currency = "usd",
+    )
+
+    return 201, payment
+
+route.post(
+    "/checkout",
+    input = {
+        "body": s.object(
+            "CheckoutRequest",
+            {
+                "amount": s.int(min = 50),
+            },
+            required = ["amount"],
+        ),
+    },
+    handler = checkout_handler,
+)
+```
+
+## Panic isolation
+
+Panics occurring inside Go built-in functions are recovered automatically by the runtime boundary. The panic stack trace is logged with active trace metadata, and the client receives an RFC 9457 HTTP 500 error without terminating the server process.

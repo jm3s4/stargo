@@ -1,0 +1,86 @@
+---
+title: File streaming
+description: Multipart file ingestion, raw binary database storage, and NDJSON exports.
+---
+
+# File streaming
+
+This recipe demonstrates receiving file uploads, storing raw bytes in relational databases, and streaming records with NDJSON.
+
+## Ingress multipart uploads
+
+File uploads use `s.file()` in the input contract and are read from `ctx.files`:
+
+```python
+load("@std//app.star", "app")
+load("@std//schema.star", "s")
+load("@std//sql.star", "sql")
+load("@std//env.star", "env")
+load("@std//problem.star", "problem")
+
+api = app.new()
+
+db = sql.connect(driver = "postgres", url = env["DATABASE_URL"])
+
+UploadContract = s.object({
+    "avatar": s.file(
+        max_size = "2MB",
+        allowed_types = ["image/png", "image/jpeg"],
+    ),
+}, required = ["avatar"])
+
+def upload_avatar(ctx):
+    avatar = ctx.files.get("avatar")
+    if not avatar:
+        return problem.new(400, "Missing file part")
+
+    # avatar.bytes() passes raw binary data directly to BYTEA / BLOB columns
+    db.exec(
+        "INSERT INTO avatars (user_id, filename, data) VALUES (:u, :f, :d)",
+        u = ctx.path["id"],
+        f = avatar.filename,
+        d = avatar.bytes(),
+    )
+
+    return 201, {"filename": avatar.filename, "size": avatar.size}
+
+api.post(
+    "/users/{id}/avatar",
+    input = {
+        "path": {"id": s.int(min = 1)},
+        "body": UploadContract,
+    },
+    handler = upload_avatar,
+)
+```
+
+## Serving stored binary files
+
+Binary database columns (`BYTEA`, `BLOB`) return raw byte slices. Return the byte slice with a `content-type` header to stream bytes directly to the client without JSON encoding:
+
+```python
+def get_avatar(ctx):
+    row = db.query_one("SELECT data, mime_type FROM avatars WHERE user_id = :id", id = ctx.path["id"])
+    if not row:
+        return problem.new(404, "Avatar not found")
+
+    return 200, row["data"], {
+        "content-type": row["mime_type"],
+    }
+
+api.get("/users/{id}/avatar", handler = get_avatar)
+```
+
+## Streaming database records as NDJSON
+
+Export large database tables as newline-delimited JSON using `db.stream` and `stream.ndjson`:
+
+```python
+load("@std//stream.star", "stream")
+
+def export_users(ctx):
+    cursor = db.stream("SELECT id, email, username FROM users ORDER BY id ASC")
+    return stream.ndjson(source = cursor, flush_every = 50)
+
+api.get("/export/users", handler = export_users)
+```

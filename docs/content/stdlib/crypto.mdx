@@ -1,0 +1,59 @@
+---
+title: crypto
+description: Cryptographic hashing, HMAC signatures, and timing-safe checks.
+---
+
+# crypto
+
+The `crypto` module provides one-way hashes and signature checks.
+
+```python
+load("@std//crypto.star", "crypto")
+```
+
+## Functions
+
+### sha256, sha512
+
+```python
+crypto.sha256(data) -> string
+crypto.sha512(data) -> string
+```
+
+Returns lowercase hex digests:
+
+```python
+hash = crypto.sha256("password")
+```
+
+### hmac_sha256
+
+```python
+crypto.hmac_sha256(key, data) -> string
+```
+
+Generates an HMAC signature:
+
+```python
+sig = crypto.hmac_sha256(secret, payload)
+```
+
+### timing_safe_equal
+
+```python
+crypto.timing_safe_equal(a, b) -> bool
+```
+
+Compares two strings in constant time to prevent side-channel timing attacks:
+
+```python
+match = crypto.timing_safe_equal(expected_sig, incoming_sig)
+```
+
+### random_bytes
+
+```python
+crypto.random_bytes(length) -> bytes
+```
+
+Generates cryptographically secure bytes from the host CSPRNG.

@@ -1,0 +1,39 @@
+---
+title: encoding
+description: Base64, Base64URL, and Hex string encoding and decoding.
+---
+
+# encoding
+
+The `encoding` module handles conversions between binary representations and ASCII strings.
+
+```python
+load("@std//encoding.star", "encoding")
+```
+
+## Functions
+
+### base64_encode / base64_decode
+
+```python
+encoding.base64_encode(data) -> string
+encoding.base64_decode(string) -> bytes
+```
+
+Standard Base64 conversion per RFC 4648.
+
+### base64_url_encode / base64_url_decode
+
+```python
+encoding.base64_url_encode(data) -> string
+encoding.base64_url_decode(string) -> bytes
+```
+
+URL-safe Base64 without padding (uses `-` and `_`). Essential for JWT construction.
+
+### hex_encode / hex_decode
+
+```python
+encoding.hex_encode(data) -> string
+encoding.hex_decode(string) -> bytes
+```

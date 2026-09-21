@@ -1,0 +1,526 @@
+---
+title: schema
+description: Data modeling, validation constraints, deep nesting, enums, and JSON Schema 2020-12 alignment.
+---
+
+# schema
+
+The `@std//schema.star` module defines validation contracts for incoming request parameters and response field masks. It compiles directly into JSON Schema (Draft 2020-12) and OpenAPI 3.2 specifications.
+
+The module is conventionally aliased as `s`.
+
+```python
+load("@std//schema.star", "s")
+```
+
+## Scalar types
+
+### string
+
+```python
+s.string(min_len=None, max_len=None, format=None, pattern=None, enum=None, default=None, description="")
+```
+
+Declares a string constraint. Values coerce to Go `string`.
+
+| Parameter     | Type           | Description                                      |
+| :------------ | :------------- | :----------------------------------------------- |
+| `min_len`     | `int`          | Minimum character length                         |
+| `max_len`     | `int`          | Maximum character length                         |
+| `format`      | `string`       | Built-in semantic format constraint              |
+| `pattern`     | `string`       | Regular expression pattern the string must match |
+| `enum`        | `list[string]` | Whitelist of permitted string values             |
+| `default`     | `string`       | Fallback value injected if parameter is omitted  |
+| `description` | `string`       | Field summary exported to OpenAPI documentation  |
+
+```python
+username = s.string(
+    min_len = 3,
+    max_len = 30,
+    pattern = r"^[a-zA-Z0-9_]+$",
+    description = "Unique account handle",
+)
+
+email = s.string(format = "email")
+```
+
+### int
+
+```python
+s.int(min=None, max=None, multiple_of=None, enum=None, default=None, description="")
+```
+
+Declares a whole number constraint. Values coerce to Go `int64`. Rejects floating-point numbers.
+
+| Parameter     | Type        | Description                                               |
+| :------------ | :---------- | :-------------------------------------------------------- |
+| `min`         | `int`       | Minimum numeric value inclusive                           |
+| `max`         | `int`       | Maximum numeric value inclusive                           |
+| `multiple_of` | `int`       | Value must be a positive multiple of this integer (`> 0`) |
+| `enum`        | `list[int]` | Whitelist of permitted integer values                     |
+| `default`     | `int`       | Fallback integer value                                    |
+| `description` | `string`    | Field summary exported to OpenAPI documentation           |
+
+```python
+page_size = s.int(min = 1, max = 100, default = 20)
+batch_step = s.int(multiple_of = 5)
+```
+
+### float
+
+```python
+s.float(min=None, max=None, multiple_of=None, default=None, description="")
+```
+
+Declares a floating-point constraint. Values coerce to Go `float64`.
+
+| Parameter     | Type     | Description                                              |
+| :------------ | :------- | :------------------------------------------------------- |
+| `min`         | `float`  | Minimum numeric value inclusive                          |
+| `max`         | `float`  | Maximum numeric value inclusive                          |
+| `multiple_of` | `float`  | Value must be a positive multiple of this number (`> 0`) |
+| `default`     | `float`  | Fallback floating-point value                            |
+| `description` | `string` | Field summary exported to OpenAPI documentation          |
+
+```python
+# Fractional precision for currency cents ($10.50 is valid, $10.555 is rejected)
+price = s.float(min = 0.01, multiple_of = 0.01)
+
+# Fractional step increments
+rating = s.float(min = 1.0, max = 5.0, multiple_of = 0.5)
+```
+
+### bool
+
+```python
+s.bool(default=None, description="")
+```
+
+Declares a boolean constraint. Accepts booleans and truthy string representations (`"true"`, `"false"`, `"1"`, `"0"`), coercing them to Go `bool`.
+
+```python
+include_archived = s.bool(default = False)
+```
+
+### any
+
+```python
+s.any(description="")
+```
+
+Allows arbitrary JSON data without schema constraint enforcement or egress filtering.
+
+## Structural types
+
+### object
+
+```python
+s.object(name_or_props, props=None, required=[], description="")
+```
+
+Defines an object model. Passing a name string registers a reusable OpenAPI component schema under `#/components/schemas/<name>`. Omitting the name inlines the object definition.
+
+```python
+# Named reusable component (registered in components.schemas.User)
+User = s.object(
+    "User",
+    properties = {
+        "id": s.int(),
+        "email": s.string(format = "email"),
+        "role": s.string(enum = ["admin", "member"], default = "member"),
+        "bio": s.string(max_len = 500),
+    },
+    required = ["id", "email"],
+    description = "Application user profile record",
+)
+
+# Inlined anonymous schema
+SearchFilter = s.object({
+    "q": s.string(min_len = 1),
+    "limit": s.int(min = 1, max = 50, default = 20),
+}, required = ["q"])
+```
+
+### list
+
+```python
+s.list(item_schema, min_items=None, max_items=None, unique_items=False, description="")
+```
+
+Defines an array of uniform elements:
+
+```python
+# List of primitive strings
+TagList = s.list(s.string(min_len = 1), min_items = 1, max_items = 10)
+
+# List of object models
+UserList = s.list(User)
+```
+
+### record
+
+```python
+s.record(value_schema, description="")
+```
+
+Defines a dictionary with arbitrary string keys and uniform value types. Maps to OpenAPI `additionalProperties`:
+
+```python
+# Equivalent to dict[string, string]
+Metadata = s.record(s.string())
+
+# Equivalent to dict[string, int]
+MetricCounters = s.record(s.int())
+```
+
+### union
+
+```python
+s.union(*schemas, description="")
+```
+
+Defines a polymorphic value matching one of several schemas. Maps to OpenAPI `oneOf`:
+
+```python
+# Accepts either an integer ID or a UUID string
+Identifier = s.union(
+    s.int(min = 1),
+    s.string(format = "uuid"),
+)
+```
+
+### file
+
+```python
+s.file(max_size="5MB", allowed_types=[], description="")
+```
+
+Declares an uploaded multipart file field. Compiles to OpenAPI `requestBody.content["multipart/form-data"]` with `type: string, format: binary`:
+
+```python
+AvatarUpload = s.file(
+    max_size = "2MB",
+    allowed_types = ["image/png", "image/jpeg", "image/webp"],
+    description = "User profile picture",
+)
+```
+
+:::tip
+Direct multipart uploads through the application server are discouraged for assets exceeding 5MB. For large file transfers, presigned object storage uploads should be used.
+:::
+
+## Enums
+
+Enums restrict a field to a predefined whitelist of values. Both string enums and integer enums are supported.
+
+### String enums
+
+Pass a list of permitted strings to the `enum` parameter:
+
+```python
+RoleEnum = s.string(
+    enum = ["admin", "member", "viewer"],
+    default = "member",
+    description = "User permission tier",
+)
+
+OrderStatus = s.string(
+    enum = ["pending", "paid", "shipped", "cancelled"],
+    default = "pending",
+)
+```
+
+### Integer enums
+
+Pass a list of permitted whole numbers:
+
+```python
+HttpCategory = s.int(
+    enum = [100, 200, 300, 400, 500],
+    description = "Status category class",
+)
+```
+
+### OpenAPI 3.2 compilation
+
+Enums compile directly into OpenAPI specification schemas:
+
+```json
+{
+  "type": "string",
+  "enum": ["admin", "member", "viewer"],
+  "default": "member",
+  "description": "User permission tier"
+}
+```
+
+### Validation behavior
+
+If an input value doesn't match the declared whitelist, the engine halts execution before handler dispatch and returns an RFC 9457 HTTP 422 error:
+
+```http
+HTTP/1.1 422 Unprocessable Entity
+Content-Type: application/problem+json
+
+{
+  "type": "urn:stargo:error:unprocessable-entity",
+  "title": "Unprocessable Entity",
+  "status": 422,
+  "detail": "Request failed schema validation constraints",
+  "invalid_params": [
+    {
+      "name": "body.role",
+      "reason": "value must be one of: ['admin', 'member', 'viewer']"
+    }
+  ]
+}
+```
+
+## Deeply nested structures
+
+The validation engine and OpenAPI compiler handle deeply nested objects, nested lists of objects, and polymorphic unions across arbitrary depths.
+
+### Declaration and composition
+
+Schemas can nest other schemas through variable references (which compile to OpenAPI `$ref` components) or through inlined anonymous objects:
+
+```python
+# Level 3: Leaf object
+Coordinates = s.object("Coordinates", {
+    "lat": s.float(min = -90.0, max = 90.0),
+    "lng": s.float(min = -180.0, max = 180.0),
+}, required = ["lat", "lng"])
+
+# Level 2: Nested object containing a child schema
+Address = s.object("Address", {
+    "street": s.string(min_len = 1),
+    "city": s.string(min_len = 1),
+    "geo": Coordinates,
+}, required = ["street", "city", "geo"])
+
+# Level 1: Parent object with child objects and lists of objects
+Company = s.object("Company", {
+    "name": s.string(min_len = 1),
+    "primary_address": Address,
+    "branches": s.list(Address),
+    "metadata": s.record(s.string()),
+}, required = ["name", "primary_address"])
+```
+
+Anonymous inline schemas can also be nested without intermediate names:
+
+```python
+OrderPayload = s.object({
+    "order_id": s.string(format = "uuid"),
+    "shipping": s.object({
+        "recipient": s.object({
+            "name": s.string(min_len = 1),
+            "phone": s.string(),
+        }, required = ["name"]),
+    }, required = ["recipient"]),
+}, required = ["order_id", "shipping"])
+```
+
+### Deep validation error paths
+
+When validation fails on a deeply nested field, stargo reports the exact path using dot-notation for object keys and bracket-notation for array indices.
+
+Given the `Company` schema above, submit an invalid coordinate inside the `branches` array:
+
+```bash
+curl -i -X POST http://localhost:8080/companies \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Acme Corp",
+    "primary_address": {
+      "street": "100 Main St",
+      "city": "Metropolis",
+      "geo": { "lat": 40.71, "lng": -74.00 }
+    },
+    "branches": [
+      {
+        "street": "200 Second Ave",
+        "city": "Gotham",
+        "geo": { "lat": 150.0, "lng": -73.95 }
+      }
+    ]
+  }'
+```
+
+Because `lat` exceeds the maximum boundary of `90.0`, the engine halts execution before handler invocation and pinpoints the nested location:
+
+```http
+HTTP/1.1 422 Unprocessable Entity
+Content-Type: application/problem+json
+
+{
+  "type": "urn:stargo:error:unprocessable-entity",
+  "title": "Unprocessable Entity",
+  "status": 422,
+  "detail": "Request failed schema validation constraints",
+  "invalid_params": [
+    {
+      "name": "body.branches[0].geo.lat",
+      "reason": "must be less than or equal to 90"
+    }
+  ]
+}
+```
+
+### Accessing nested coordinates in handlers
+
+Incoming JSON bodies parse directly into native Starlark dictionaries and lists. Nested values are traversed using standard dictionary bracket indexing:
+
+```python
+def create_company_handler(ctx):
+    company_name = ctx.body["name"]
+    primary_city = ctx.body["primary_address"]["city"]
+    primary_lat  = ctx.body["primary_address"]["geo"]["lat"]
+
+    first_branch_street = ctx.body["branches"][0]["street"]
+    ...
+```
+
+### Recursive egress masking
+
+When a schema is attached to an egress status code (`output = {200: Company}`), field masking applies recursively across all nested levels:
+
+- Undeclared columns returned by SQL queries at the root level are dropped.
+- Undeclared fields inside child objects are dropped.
+- Undeclared fields inside objects within lists are dropped.
+
+If a database query returns internal database keys:
+
+```json
+{
+  "name": "Acme Corp",
+  "internal_tax_hash": "SECRET_123",
+  "primary_address": {
+    "street": "100 Main St",
+    "city": "Metropolis",
+    "internal_routing_id": 9999,
+    "geo": {
+      "lat": 40.71,
+      "lng": -74.0,
+      "sensor_drift_correction": 0.0001
+    }
+  }
+}
+```
+
+The egress serializer inspects the `Company` schema tree, recursively dropping `internal_tax_hash`, `internal_routing_id`, and `sensor_drift_correction` before streaming JSON to the socket. Only properties declared in the schema contract are emitted to the client.
+
+### OpenAPI 3.2 component generation
+
+Named nested schemas compile to `$ref` pointers under `#/components/schemas`:
+
+```json
+{
+  "components": {
+    "schemas": {
+      "Coordinates": {
+        "type": "object",
+        "properties": {
+          "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+          "lng": { "type": "number", "minimum": -180, "maximum": 180 }
+        },
+        "required": ["lat", "lng"]
+      },
+      "Address": {
+        "type": "object",
+        "properties": {
+          "street": { "type": "string", "minLength": 1 },
+          "city": { "type": "string", "minLength": 1 },
+          "geo": { "$ref": "#/components/schemas/Coordinates" }
+        },
+        "required": ["street", "city", "geo"]
+      },
+      "Company": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "primary_address": { "$ref": "#/components/schemas/Address" },
+          "branches": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Address" }
+          }
+        },
+        "required": ["name", "primary_address"]
+      }
+    }
+  }
+}
+```
+
+## Optional and nullable fields
+
+Fields are optional by default unless listed in the `required` parameter of the enclosing `s.object()`:
+
+```python
+UserProfile = s.object({
+    # Required: request rejected if key is missing or null
+    "email": s.string(format = "email"),
+
+    # Optional with default: injected if key is omitted
+    "role": s.string(enum = ["admin", "member"], default = "member"),
+
+    # Optional: key may be omitted; returns None if absent
+    "bio": s.string(max_len = 500),
+
+    # Nullable: key must be present, but value can be null or a string
+    "middle_name": s.union(s.string(), s.any()),
+}, required = ["email"])
+```
+
+## Semantic formats
+
+Formats enforce structural validation checks on string values per RFC specifications:
+
+| Format        | Specification          | Valid example                            |
+| :------------ | :--------------------- | :--------------------------------------- |
+| `"email"`     | RFC 5322               | `"jane@example.com"`                     |
+| `"uuid"`      | RFC 9562               | `"0191eb5a-7360-7a09-9fd8-fa76b2512f6b"` |
+| `"uri"`       | RFC 3986               | `"https://api.example.com/v1"`           |
+| `"date-time"` | RFC 3339 / ISO 8601    | `"2026-09-19T05:30:00Z"`                 |
+| `"date"`      | Full date (YYYY-MM-DD) | `"2026-09-19"`                           |
+| `"ipv4"`      | Dotted decimal IPv4    | `"192.168.1.1"`                          |
+| `"ipv6"`      | Colon-separated IPv6   | `"2001:0db8:85a3::8a2e:0370:7334"`       |
+| `"hostname"`  | RFC 1123 domain name   | `"api.service.internal"`                 |
+
+```python
+s.string(format = "uuid")
+s.string(format = "date-time")
+```
+
+## Validation error format
+
+When incoming request parameters violate declared schema constraints, stargo rejects the request with an RFC 9457 HTTP 422 Problem Details response.
+
+All failures are aggregated and returned inside `invalid_params`:
+
+```json
+{
+  "type": "urn:stargo:error:unprocessable-entity",
+  "title": "Unprocessable Entity",
+  "status": 422,
+  "detail": "Request failed schema validation constraints",
+  "invalid_params": [
+    {
+      "name": "body.email",
+      "reason": "must be a valid email address"
+    },
+    {
+      "name": "body.role",
+      "reason": "value must be one of: ['admin', 'member', 'viewer']"
+    },
+    {
+      "name": "body.branches[0].geo.lat",
+      "reason": "must be less than or equal to 90"
+    },
+    {
+      "name": "query.limit",
+      "reason": "must be less than or equal to 100"
+    }
+  ]
+}
+```

@@ -1,0 +1,164 @@
+.nh
+.TH stargo 8
+
+.SH NAME
+.PP
+stargo - Programmable, high-performance API runtime powered by Starlark and Go.
+
+
+.SH SYNOPSIS
+.PP
+stargo
+
+.PP
+\fBUsage\fP:
+
+.PP
+.RS
+
+.nf
+stargo [GLOBAL OPTIONS] [command [COMMAND OPTIONS]] [ARGUMENTS...]
+
+.fi
+.RE
+
+
+.SH COMMANDS
+.SH serve, s
+.PP
+Start the HTTP API server from an entrypoint manifest
+
+.PP
+\fB--config, -c\fP="": Path to entrypoint manifest or remote URI
+
+.PP
+\fB--host, -H\fP="": Host address to bind the listener
+
+.PP
+\fB--log-format\fP="": Log output format (text, json)
+
+.PP
+\fB--log-level\fP="": Log level (debug, info, warn, error)
+
+.PP
+\fB--port, -p\fP="": Port to bind the listener (default: 0)
+
+.PP
+\fB--verbose, -v\fP: Enable debug logging (shorthand for --log-level=debug)
+
+.SH build, b
+.PP
+Compile manifests, schemas, and configurations into a standalone binary
+
+.PP
+\fB--config, -c\fP="": Path to entrypoint manifest
+
+.PP
+\fB--output, -o\fP="": Output binary path (default: "server")
+
+.SH test, t
+.PP
+Discover and execute Starlark unit test suites
+
+.PP
+\fB--config, -c\fP="": Path to entrypoint manifest
+
+.PP
+\fB--run, -r\fP="": Run only test functions matching the regular expression
+
+.PP
+\fB--timeout\fP="": Overall test execution timeout (e.g. 10m)
+
+.PP
+\fB--verbose, -v\fP: Enable verbose per-test reporting
+
+.SH openapi, oas, spec
+.PP
+Export OpenAPI 3.2 specification for the compiled manifests
+
+.PP
+\fB--config, -c\fP="": Path to entrypoint manifest
+
+.PP
+\fB--format, -f\fP="": Output format (json, yaml) (default: "json")
+
+.PP
+\fB--output, -o\fP="": Write output to a file instead of stdout
+
+.SH lint, check, validate
+.PP
+Validate manifest schemas, types, and referential integrity
+
+.PP
+\fB--config, -c\fP="": Path to entrypoint manifest
+
+.SH routes
+.PP
+List all compiled endpoints, contracts, and security rules
+
+.PP
+\fB--config, -c\fP="": Path to entrypoint manifest
+
+.SH mcp
+.PP
+Run Model Context Protocol (MCP) server over STDIO or inspect tools
+
+.PP
+\fB--config, -c\fP="": Path to entrypoint manifest
+
+.SS list
+.PP
+List all registered MCP tools and their input schemas
+
+.SH jobs, job
+.PP
+Inspect and execute scheduled background jobs
+
+.PP
+\fB--config, -c\fP="": Path to entrypoint manifest
+
+.SS list, ls
+.PP
+List all registered background jobs
+
+.SS run
+.PP
+Execute a background job immediately on-demand
+
+.SH mod
+.PP
+Manage Starlark package dependencies and vendor directories
+
+.SS get, add
+.PP
+Download and add a package dependency
+
+.SS remove, rm
+.PP
+Remove a package dependency
+
+.SS update
+.PP
+Update package dependencies
+
+.SS tidy
+.PP
+Prune unused dependencies
+
+.SS vendor
+.PP
+Copy all dependencies into a local ./vendor directory
+
+.SH stub
+.PP
+Generate stargo.pyi Python type stubs for editor autocompletion
+
+.PP
+\fB--output, -o\fP="": Write output to a specific file instead of stdout
+
+.SH version, v
+.PP
+Print version and build metadata
+
+.PP
+\fB--short, -s\fP: Print only the semantic version string

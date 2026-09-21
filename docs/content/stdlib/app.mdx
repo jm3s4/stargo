@@ -1,0 +1,149 @@
+---
+title: app
+description: Application initialization, server configuration, sub-routers, and middleware.
+---
+
+# app
+
+The `@std//app.star` module is the root of every stargo application. It manages HTTP routing, server options, sub-router mounts, and middleware execution.
+
+Every entrypoint (`main.star`) must export an explicit application instance created with `app.new()`.
+
+```python
+load("@std//app.star", "app", "router")
+```
+
+## Creating an application
+
+### `app.new`
+
+```python
+app.new(**config) -> App
+```
+
+Initializes the root application server. All server-level limits, timeouts, CORS rules, telemetry options, and OpenAPI metadata are configured here:
+
+```python
+load("@std//app.star", "app")
+load("@std//env.star", "env")
+
+api = app.new(
+    title = "Order Management API",
+    version = "1.0.0",
+    description = "Production order processing gateway",
+    host = env.get("HOST", "127.0.0.1"),
+    port = env.int("PORT", default = 8080),
+    max_body_size = "5MB",
+    read_timeout = "30s",
+    write_timeout = "15s",
+    cors = {
+        "origins": env.list("CORS_ORIGINS", default = ["*"]),
+        "methods": ["GET", "POST", "PUT", "DELETE"],
+        "credentials": True,
+    },
+    telemetry = {
+        "service_name": "orders-api",
+        "log_level": env.get("LOG_LEVEL", "info"),
+        "redact": ["password", "token", "credit_card"],
+    },
+)
+```
+
+### Configuration parameters
+
+| Parameter          | Type              | Default       | Description                                                               |
+| :----------------- | :---------------- | :------------ | :------------------------------------------------------------------------ |
+| `title`            | `string`          | `"stargo"`    | OpenAPI document title                                                    |
+| `version`          | `string`          | `"1.0.0"`     | API specification version                                                 |
+| `description`      | `string`          | `""`          | Top-level summary rendered in documentation portals                       |
+| `host`             | `string`          | `"127.0.0.1"` | Bind address (`"0.0.0.0"` for all interfaces)                             |
+| `port`             | `int`             | `8080`        | TCP port number (overridden by `--port` flag)                             |
+| `max_body_size`    | `string` or `int` | `"10MB"`      | Request body size limit. Larger bodies return HTTP 413                    |
+| `read_timeout`     | `string`          | `"60s"`       | Maximum duration for reading request headers and body                     |
+| `write_timeout`    | `string`          | `"15s"`       | Maximum duration for writing response payloads                            |
+| `idle_timeout`     | `string`          | `"120s"`      | Maximum duration to keep idle keep-alive connections                      |
+| `shutdown_timeout` | `string`          | `"10s"`       | Graceful drain period during SIGTERM                                      |
+| `cors`             | `dict`            | `None`        | CORS settings (`origins`, `methods`, `headers`, `credentials`, `max_age`) |
+| `telemetry`        | `dict`            | `None`        | Logging settings (`service_name`, `log_level`, `log_format`, `redact`)    |
+
+## Route registration
+
+Both `App` and `Router` instances provide registration helpers for standard HTTP verbs:
+
+```python
+api.get(path, handler, input=None, output=None, summary="", tag="", security=[])
+api.post(path, handler, input=None, output=None, summary="", tag="", security=[])
+api.put(path, handler, input=None, output=None, summary="", tag="", security=[])
+api.patch(path, handler, input=None, output=None, summary="", tag="", security=[])
+api.delete(path, handler, input=None, output=None, summary="", tag="", security=[])
+```
+
+### Example
+
+```python
+def create_item(ctx):
+    name = ctx.body["name"]
+    return 201, {"id": 1, "name": name}
+
+api.post(
+    "/items",
+    summary = "Create catalog item",
+    tag = "catalog",
+    input = {
+        "body": s.object({"name": s.string(min_len = 2)}, required = ["name"]),
+    },
+    output = {
+        201: s.object({"id": s.int(), "name": s.string()}),
+    },
+    handler = create_item,
+)
+```
+
+## Sub-routers
+
+Break large APIs into smaller, modular files with `router.new()`. Sub-routers define route groups without binding ports or setting server configuration:
+
+```python
+# routes/users.star
+load("@std//app.star", "router")
+
+users = router.new()
+
+def list_users(ctx):
+    return 200, []
+
+def get_user(ctx):
+    return 200, {"id": ctx.path["id"]}
+
+users.get("/", handler = list_users)
+users.get("/{id}", handler = get_user)
+```
+
+Mount them in `main.star` using `api.mount()`:
+
+```python
+# main.star
+load("@std//app.star", "app")
+load("./routes/users.star", "users")
+
+api = app.new()
+api.mount("/v1/users", users)
+```
+
+Sub-routers can mount other sub-routers to create nested endpoint hierarchies.
+
+## Middleware
+
+Middleware functions wrap route handlers. They receive the request context (`ctx`) and a `next` callable:
+
+```python
+def require_api_key(ctx, next):
+    api_key = ctx.headers.get("x-api-key")
+    if api_key != "secret-admin-token":
+        return 401, {"error": "Invalid API key"}
+    return next(ctx)
+
+api.use(require_api_key)
+```
+
+Middlewares run in the order they are added with `.use()`. When sub-routers are mounted, they inherit middlewares from the parent application.

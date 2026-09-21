@@ -1,0 +1,87 @@
+---
+title: sql
+description: Relational database connections and multi-dialect query compilation.
+---
+
+# sql
+
+The `sql` module provides connection pooling and query execution for PostgreSQL, MySQL, SQLite, and SQL Server.
+
+```python
+load("@std//sql.star", "postgres", "mysql", "sqlite", "sqlserver")
+```
+
+## Connecting
+
+```python
+load("@std//sql.star", "postgres")
+load("@std//env.star", "env")
+
+db = postgres.connect(
+    url = env.require("DATABASE_URL"),
+    max_open = 25,
+    max_idle = 5,
+    idle_timeout = "5m",
+)
+```
+
+Drivers rewrite `:name` placeholders to their native wire format (`$1` for Postgres, `?` for MySQL, `@p1` for SQL Server) at boot time.
+
+## Query methods
+
+### query_one
+
+```python
+db.query_one(query, **params) -> dict | None
+```
+
+Runs a query expecting zero or one row:
+
+```python
+user = db.query_one("SELECT id, name FROM users WHERE id = :id", id = ctx.path["id"])
+if not user:
+    return 404, None
+return 200, user
+```
+
+### query
+
+```python
+db.query(query, **params) -> list[dict]
+```
+
+Runs a query and returns a list of row dictionaries:
+
+```python
+users = db.query("SELECT id, name FROM users LIMIT :limit", limit = 10)
+return 200, users
+```
+
+### exec
+
+```python
+db.exec(query, **params) -> int
+```
+
+Executes `INSERT`, `UPDATE`, or `DELETE` statements. Returns rows affected:
+
+```python
+affected = db.exec("UPDATE users SET active = false WHERE id = :id", id = ctx.path["id"])
+```
+
+### tx
+
+```python
+db.tx(fn) -> any
+```
+
+Wraps a function in an atomic database transaction. If the function returns a `problem` or halts with an error, the transaction rolls back:
+
+```python
+def transfer(tx):
+    tx.exec("UPDATE accounts SET balance = balance - 50 WHERE id = 1")
+    tx.exec("UPDATE accounts SET balance = balance + 50 WHERE id = 2")
+    return True
+
+db.tx(transfer)
+```

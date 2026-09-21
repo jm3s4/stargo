@@ -1,0 +1,79 @@
+---
+title: Deployment
+description: Run stargo APIs in production with systemd or minimal container images.
+---
+
+# Deployment
+
+stargo runs as a long-lived, single-binary daemon via `stargo serve`. It does not require runtime compilers, Node.js, or language runtimes on the host.
+
+```bash
+stargo serve main.star --host 0.0.0.0 --port 8080
+```
+
+## Container deployment (Docker & Podman)
+
+Package your manifest files into a minimal container image:
+
+```dockerfile
+FROM ghcr.io/ju4n97/stargo:latest
+
+WORKDIR /app
+COPY main.star ./
+COPY routes/ ./routes/
+COPY schemas/ ./schemas/
+
+EXPOSE 8080
+ENTRYPOINT ["stargo", "serve", "/app/main.star", "--host", "0.0.0.0", "--port", "8080"]
+```
+
+Run with environment variables:
+
+```bash
+docker run -d \
+  -p 8080:8080 \
+  -e DATABASE_URL="postgres://user:pass@db:5432/app" \
+  my-api:latest
+```
+
+## Linux host deployment (systemd)
+
+On bare-metal or virtual machines, manage stargo using standard systemd units:
+
+```ini
+# /etc/systemd/system/stargo.service
+[Unit]
+Description=stargo API service
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/my-api
+ExecStart=/usr/local/bin/stargo serve /opt/my-api/main.star --host 127.0.0.1 --port 8080
+Restart=always
+RestartSec=3s
+EnvironmentFile=/etc/stargo.env
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Reload and start:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now stargo
+```
+
+## Updating business logic
+
+Because stargo uses Starlark scripts, updating queries or route definitions does not require recompiling Go code or rebuilding container images:
+
+```bash
+cd /opt/my-api
+git pull
+sudo systemctl restart stargo
+```

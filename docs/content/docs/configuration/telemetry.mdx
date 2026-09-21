@@ -1,0 +1,57 @@
+---
+title: Telemetry and logging
+description: Vendor-agnostic OpenTelemetry tracing, OTLP exporters, structured logging, and sensitive attribute redaction.
+---
+
+# Telemetry and logging
+
+Logging and OpenTelemetry are configured directly in Starlark inside `app.new()`:
+
+```python
+api = app.new(
+    telemetry = {
+        "service_name": "order_service",
+        "environment": "production",
+        "log_level": "info",
+        "log_format": "json",
+        "otlp_endpoint": "tempo.internal:4317",
+        "otlp_protocol": "grpc",
+        "otlp_sample_rate": 1.0,
+        "redact": [
+            "password",
+            "authorization",
+            "token",
+            "x-api-key",
+            "credit_card",
+        ],
+    },
+)
+```
+
+## Attributes
+
+| Attribute          | Type     | Default         | Description                                                    |
+| :----------------- | :------- | :-------------- | :------------------------------------------------------------- |
+| `service_name`     | `string` | `"stargo"`      | Service identifier attached to traces and logs                 |
+| `environment`      | `string` | `"development"` | Deployment environment name                                    |
+| `log_level`        | `string` | `"info"`        | Minimum log level: `"debug"`, `"info"`, `"warn"`, or `"error"` |
+| `log_format`       | `string` | `"text"`        | Log encoding format: `"json"` or `"text"`                      |
+| `otlp_endpoint`    | `string` | `""`            | Target OTLP gRPC or HTTP collector address                     |
+| `otlp_protocol`    | `string` | `"grpc"`        | Network protocol: `"grpc"` or `"http"`                         |
+| `otlp_sample_rate` | `float`  | `1.0`           | Head-based sampling ratio between `0.0` and `1.0`              |
+
+## Automatic field redaction
+
+When keys matching names in the `fields` list appear in incoming request attributes, headers, or log outputs, stargo replaces their values with `"[REDACTED]"` before writing the log entry:
+
+```json
+{
+  "time": "2026-09-19T05:30:00Z",
+  "level": "INFO",
+  "msg": "http_request",
+  "path": "/users",
+  "status": 200,
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "span_id": "00f067aa0ba902b7"
+}
+```
