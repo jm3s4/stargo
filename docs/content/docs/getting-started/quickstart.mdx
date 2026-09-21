@@ -1,0 +1,171 @@
+---
+title: Quickstart
+description: Create a configuration file, define endpoints in Starlark, and test responses.
+---
+
+import { Steps } from "@rspress/core/theme";
+
+# Quickstart
+
+This guide steps through building an API with two routes: a health check returning a time-ordered UUIDv7 and an endpoint that enforces input validation rules before executing calculations.
+
+<Steps>
+
+### Initialize the workspace
+
+Create a project directory and navigate into it:
+
+```bash
+mkdir my-api && cd my-api
+```
+
+### Configure operational settings
+
+Create `stargo.toml`. This file defines listener bindings and telemetry limits separately from application code:
+
+```toml
+[server]
+host = "127.0.0.1"
+port = 8080
+read_timeout = "15s"
+write_timeout = "15s"
+
+[telemetry]
+service_name = "quickstart"
+log_level = "info"
+log_format = "text"
+```
+
+### Define endpoints in main.star
+
+Create `main.star` as the root application entrypoint:
+
+```python
+load("@std//route.star", "route")
+load("@std//schema.star", "s")
+load("@std//uuid.star", "uuid")
+load("@std//time.star", "time")
+load("@std//math.star", "math")
+
+# Health check route
+def health(ctx):
+    return 200, {
+        "status": "ok",
+        "timestamp": time.now().format("2006-01-02T15:04:05Z07:00"),
+        "node_id": uuid.v7(),
+    }
+
+route.get(
+    "/health",
+    summary = "Health check",
+    handler = health,
+)
+
+# Calculation route with schema validation
+def calculate_total(ctx):
+    subtotal = ctx.body["subtotal"]
+    tax_rate = ctx.body.get("tax_rate", 0.15)
+
+    tax = math.round(subtotal * tax_rate * 100) / 100
+    total = subtotal + tax
+
+    return 200, {
+        "subtotal": subtotal,
+        "tax": tax,
+        "total": total,
+    }
+
+route.post(
+    "/calculate",
+    summary = "Calculate order totals",
+    input = {
+        "body": s.object({
+            "subtotal": s.float(min = 0.01),
+            "tax_rate": s.float(min = 0.0, max = 1.0, default = 0.15),
+        }, required = ["subtotal"])
+    },
+    output = {
+        200: s.object({
+            "subtotal": s.float(),
+            "tax": s.float(),
+            "total": s.float(),
+        })
+    },
+    handler = calculate_total,
+)
+```
+
+### Start the engine
+
+Run the server pointing to the entrypoint manifest:
+
+```bash
+stargo serve main.star
+```
+
+The output confirms manifest compilation and listener startup:
+
+```text
+time=2026-09-19T05:30:00Z level=INFO msg="compiling manifest" target="main.star"
+time=2026-09-19T05:30:00Z level=INFO msg="server listening" addr="127.0.0.1:8080"
+```
+
+### Verify endpoint responses
+
+Query the health check:
+
+```bash
+curl -i http://localhost:8080/health
+```
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+{"node_id":"0191eb5a-7360-7a09-9fd8-fa76b2512f6b","status":"ok","timestamp":"2026-09-19T05:30:10Z"}
+```
+
+Send a valid calculation request:
+
+```bash
+curl -i -X POST http://localhost:8080/calculate \
+  -H "Content-Type: application/json" \
+  -d '{"subtotal": 100.0, "tax_rate": 0.20}'
+```
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+{"subtotal":100,"tax":20,"total":120}
+```
+
+Send a request violating schema rules:
+
+```bash
+curl -i -X POST http://localhost:8080/calculate \
+  -H "Content-Type: application/json" \
+  -d '{"subtotal": -5.0}'
+```
+
+Validation halts execution prior to handler dispatch, returning an RFC 9457 Problem Details response:
+
+```http
+HTTP/1.1 422 Unprocessable Entity
+Content-Type: application/problem+json
+
+{
+  "type": "urn:stargo:error:unprocessable-entity",
+  "title": "Unprocessable Entity",
+  "status": 422,
+  "detail": "Request failed schema validation constraints",
+  "invalid_params": [
+    {
+      "name": "body.subtotal",
+      "reason": "must be greater than or equal to 0.01"
+    }
+  ]
+}
+```
+
+</Steps>

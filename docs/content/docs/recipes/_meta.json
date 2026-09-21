@@ -1,0 +1,22 @@
+[
+  {
+    "type": "file",
+    "name": "jwt-authentication",
+    "label": "JWT authentication"
+  },
+  {
+    "type": "file",
+    "name": "cache-aside",
+    "label": "Cache-aside with Valkey"
+  },
+  {
+    "type": "file",
+    "name": "live-sse-feed",
+    "label": "Live SSE feed"
+  },
+  {
+    "type": "file",
+    "name": "file-streaming",
+    "label": "File streaming"
+  }
+]

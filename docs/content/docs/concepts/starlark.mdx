@@ -1,0 +1,40 @@
+---
+title: Starlark execution model
+description: Determinism, hermetic isolation, freezing semantics, and thread safety.
+---
+
+# Starlark execution model
+
+stargo uses Starlark (`go.starlark.net`), a dialect of Python originally designed for the Bazel build system. Starlark adheres to Python 3 syntax rules, but modifies runtime semantics to guarantee determinism and multi-threaded safety.
+
+## Language invariants
+
+Starlark omits non-deterministic language features:
+
+- No ambient I/O: Scripts cannot read arbitrary host files, open raw network sockets, or inspect system clocks. All operations must pass through registered host modules (`@std//sql`, `@std//valkey`, `@std//http`).
+- Bounded execution: Unbounded recursion is prohibited. All loops must iterate over finite, bounded collections to ensure termination.
+- No exceptions: Starlark omits `try`, `except`, and `finally`. Runtime failures immediately abort execution and emit diagnostic traces.
+- No classes: Object-oriented class declarations are excluded. Data structures are limited to primitives, lists, dictionaries, tuples, and structs.
+
+## Freezing semantics
+
+In standard Python runtimes, mutable objects rely on a Global Interpreter Lock (GIL) to prevent data corruption during concurrent execution. Starlark uses freezing semantics:
+
+- Evaluation phase: When a module loads at startup, top-level expressions and function declarations execute sequentially on a single thread.
+- Freezing step: Once evaluation completes, the module, its global variables, dictionaries, lists, and functions become permanently frozen.
+- Concurrent execution: Frozen data structures are immutable. They can be read concurrently across Go goroutines without locks, mutexes, or race conditions.
+
+```python
+
+# Allowed during startup evaluation:
+ALLOWED_METHODS = ["GET", "POST"]
+
+# Prohibited inside a request handler (raises a runtime error):
+# ALLOWED_METHODS.append("DELETE")  # Error: cannot mutate frozen list
+```
+
+## Thread pooling
+
+Incoming HTTP requests acquire a lightweight `*starlark.Thread` from a `sync.Pool`. The thread maintains the execution stack and instruction budget.
+
+Handlers execute on this thread, reading frozen global definitions. No mutable state is shared between concurrent requests.

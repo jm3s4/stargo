@@ -1,0 +1,186 @@
+---
+title: File streaming
+description: Direct multipart uploads, presigned storage patterns, NDJSON exports, and raw file proxying.
+---
+
+# File streaming
+
+This recipe demonstrates file ingestion, presigned direct uploads, and memory-efficient streaming exports.
+
+## Ingress multipart uploads
+
+stargo supports `multipart/form-data` uploads for files such as user avatars, receipts, or CSV documents.
+
+File uploads are defined using `s.file()` in the schema contract and accessed through `ctx.files`:
+
+```python
+load("@std//route.star", "route")
+load("@std//schema.star", "s")
+load("@std//http.star", "http")
+load("@std//problem.star", "problem")
+load("//connections.star", "db")
+
+UploadContract = s.object({
+    "avatar": s.file(
+        max_size = "2MB",
+        allowed_types = ["image/png", "image/jpeg"],
+    ),
+}, required = ["avatar"])
+
+def upload_handler(ctx):
+    avatar = ctx.files.get("avatar")
+    if not avatar:
+        return problem.new(http.STATUS_BAD_REQUEST, "Missing file part")
+
+    # avatar.bytes() passes raw binary directly to PostgreSQL BYTEA / SQLite BLOB:
+    db.exec(
+        "INSERT INTO avatars (user_id, filename, data) VALUES (:u, :f, :d)",
+        u = ctx.path["id"],
+        f = avatar.filename,
+        d = avatar.bytes(),
+    )
+
+    return http.STATUS_CREATED, {"filename": avatar.filename, "size": avatar.size}
+
+route.post(
+    "/users/{id}/avatar",
+    input = {
+        "path": {"id": s.int(min = 1)},
+        "body": UploadContract,
+    },
+    handler = upload_handler,
+)
+```
+
+In OpenAPI 3.2, `s.file()` automatically compiles to `requestBody.content["multipart/form-data"]` with `type: string, format: binary`.
+
+## Serving stored binary files
+
+Binary database columns (`BYTEA`, `BLOB`) return raw bytes that can be emitted directly with a matching content-type header:
+
+```python
+def get_avatar_handler(ctx):
+    row = db.query_one("SELECT data, mime_type FROM avatars WHERE user_id = :id", id = ctx.path["id"])
+    if not row:
+        return problem.new(http.STATUS_NOT_FOUND, "Avatar not found")
+
+    return http.STATUS_OK, row["data"], {
+        "content-type": row["mime_type"],
+    }
+```
+
+## Presigned direct uploads
+
+For large files, video uploads, or production object storage, the recommended pattern bypasses the API server entirely. The client requests an upload authorization URL from stargo, streams bytes directly to S3 or Cloudflare R2, and informs stargo upon completion.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Client
+    participant API as stargo
+    participant S3 as S3 / Cloudflare R2
+
+    Client->>API: POST /uploads/presign (filename, mime_type)
+    API->>API: Authenticate & sign S3 PUT URL
+    API-->>Client: Return { upload_url, file_id }
+    Client->>S3: PUT direct to storage (Streams binary directly)
+    Client->>API: POST /uploads/complete (file_id)
+    API->>API: Save record in database
+    API-->>Client: 200 OK
+```
+
+### Presigned URL implementation
+
+```python
+load("@std//route.star", "route")
+load("@std//schema.star", "s")
+load("@std//uuid.star", "uuid")
+load("@native//s3", "generate_presigned_put")
+
+PresignRequest = s.object({
+    "filename": s.string(min_len = 1),
+    "mime_type": s.string(enum = ["image/png", "image/jpeg", "application/pdf"]),
+}, required = ["filename", "mime_type"])
+
+def presign_handler(ctx):
+    file_id = uuid.v7()
+    object_key = "uploads/" + file_id + "/" + ctx.body["filename"]
+
+    # Native Go module signs AWS S3 / Cloudflare R2 PUT URL
+    upload_url = generate_presigned_put(
+        bucket = "assets",
+        key = object_key,
+        mime_type = ctx.body["mime_type"],
+        expires_seconds = 900,
+    )
+
+    return 200, {
+        "file_id": file_id,
+        "upload_url": upload_url,
+    }
+
+route.post(
+    "/uploads/presign",
+    summary = "Generate presigned direct upload URL",
+    input = {"body": PresignRequest},
+    handler = presign_handler,
+)
+```
+
+## Streaming database records as NDJSON
+
+Export large database tables as newline-delimited JSON using `db.stream` and `stream.ndjson`:
+
+```python
+load("@std//route.star", "route")
+load("@std//sql.star", "postgres")
+load("@std//stream.star", "stream")
+load("@std//env.star", "env")
+
+db = postgres.connect(url = env.require("DATABASE_URL"))
+
+def export_transactions(ctx):
+    # Retrieve on-demand database cursor
+    cursor = db.stream("SELECT id, amount, status, created_at FROM transactions ORDER BY id ASC")
+
+    # Flush chunks every 100 rows to optimize network I/O
+    return stream.ndjson(source = cursor, flush_every = 100)
+
+route.get(
+    "/export/transactions",
+    summary = "Export transactions as newline-delimited JSON",
+    handler = export_transactions,
+)
+```
+
+## Proxying remote files directly to clients
+
+Fetch files from remote object stores and stream bytes directly to the client socket without memory buffering:
+
+```python
+load("@std//route.star", "route")
+load("@std//http.star", "http")
+load("@std//stream.star", "stream")
+
+def download_avatar(ctx):
+    avatar_id = ctx.path["id"]
+
+    res = http.get(
+        "https://storage.internal/avatars/" + str(avatar_id) + ".png",
+        timeout = "30s",
+    )
+    if not res.ok:
+        return 404, {"error": "avatar not found"}
+
+    return stream.raw(
+        reader = res.body_reader,
+        content_type = "image/png",
+    )
+
+route.get(
+    "/users/{id}/avatar",
+    summary = "Stream user avatar image",
+    input = {"path": {"id": s.int(min = 1)}},
+    handler = download_avatar,
+)
+```

@@ -5,6 +5,10 @@ run:
   tests: true
   allow-parallel-runners: true
 
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
 linters:
   default: none
   enable:
@@ -134,7 +138,7 @@ formatters:
 
   settings:
     gofumpt:
-      module-path: github.com/ju4n97/hclapi
+      module-path: github.com/ju4n97/stargo
       extra:
         group-params: true
 
@@ -142,7 +146,7 @@ formatters:
       sections:
         - standard
         - default
-        - prefix(github.com/ju4n97/hclapi)
+        - prefix(github.com/ju4n97/stargo)
       custom-order: true
 
     golines:

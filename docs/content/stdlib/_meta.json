@@ -1,0 +1,97 @@
+[
+  {
+    "type": "file",
+    "name": "route",
+    "label": "route"
+  },
+  {
+    "type": "file",
+    "name": "schema",
+    "label": "schema"
+  },
+  {
+    "type": "file",
+    "name": "http",
+    "label": "http"
+  },
+  {
+    "type": "file",
+    "name": "problem",
+    "label": "problem"
+  },
+  {
+    "type": "file",
+    "name": "sql",
+    "label": "sql"
+  },
+  {
+    "type": "file",
+    "name": "valkey",
+    "label": "valkey"
+  },
+  {
+    "type": "file",
+    "name": "mcp",
+    "label": "mcp"
+  },
+  {
+    "type": "file",
+    "name": "job",
+    "label": "job"
+  },
+  {
+    "type": "file",
+    "name": "stream",
+    "label": "stream"
+  },
+  {
+    "type": "file",
+    "name": "uuid",
+    "label": "uuid"
+  },
+  {
+    "type": "file",
+    "name": "jwt",
+    "label": "jwt"
+  },
+  {
+    "type": "file",
+    "name": "json",
+    "label": "json"
+  },
+  {
+    "type": "file",
+    "name": "encoding",
+    "label": "encoding"
+  },
+  {
+    "type": "file",
+    "name": "time",
+    "label": "time"
+  },
+  {
+    "type": "file",
+    "name": "math",
+    "label": "math"
+  },
+  {
+    "type": "file",
+    "name": "random",
+    "label": "random"
+  },
+  {
+    "type": "file",
+    "name": "regex",
+    "label": "regex"
+  },
+  {
+    "type": "file",
+    "name": "crypto",
+    "label": "crypto"
+  },
+  {
+    "type": "file",
+    "name": "env",
+    "label": "env"
+  }
+]

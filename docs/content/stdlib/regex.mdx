@@ -1,0 +1,49 @@
+---
+title: regex
+description: Safe, linear-time regular expressions using Go RE2.
+---
+
+# regex
+
+The `regex` module runs regular expressions in linear time. Because it uses Go's RE2 engine, it is immune to ReDoS backtracking attacks.
+
+```python
+load("@std//regex.star", "regex")
+```
+
+## Functions
+
+### match
+
+```python
+regex.match(pattern, string) -> bool
+```
+
+```python
+valid = regex.match(r"^user_[a-z0-9]+$", "user_123") # True
+```
+
+### find
+
+```python
+regex.find(pattern, string) -> string | None
+```
+
+Finds the first match:
+
+```python
+code = regex.find(r"\d+", "error code 404") # "404"
+```
+
+### replace
+
+```python
+regex.replace(pattern, replacement, string) -> string
+```
+
+Replaces matching substrings:
+
+```python
+slug = regex.replace(r"[^a-zA-Z0-9]+", "-", "Hello World!").strip("-").lower()
+# "hello-world"
+```

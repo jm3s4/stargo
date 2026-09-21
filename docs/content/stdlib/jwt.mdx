@@ -1,0 +1,62 @@
+---
+title: jwt
+description: RFC 7519 token signing, verification, and JWKS rotation.
+---
+
+# jwt
+
+The `jwt` module signs and verifies JSON Web Tokens using native Go crypto.
+
+```python
+load("@std//jwt.star", "jwt")
+```
+
+## Functions
+
+### verify
+
+```python
+jwt.verify(token, secret=None, algorithms=["HS256"], audience=None, issuer=None) -> (dict, string | None)
+```
+
+Verifies a token string. Returns `(claims, None)` on success, or `(None, error_string)` if invalid or expired.
+
+```python
+claims, err = jwt.verify(
+    token,
+    secret = env.require("JWT_SECRET"),
+    algorithms = ["HS256"],
+)
+if err:
+    return 401, {"error": err}
+
+user_id = claims["sub"]
+```
+
+### sign
+
+```python
+jwt.sign(payload, secret, algorithm="HS256") -> string
+```
+
+Issues a signed token string:
+
+```python
+token = jwt.sign(
+    payload = {"sub": "123", "exp": time.now().unix + 3600},
+    secret = env.require("JWT_SECRET"),
+)
+```
+
+### jwks
+
+```python
+jwt.jwks(url, cache_ttl="1h") -> JWKSClient
+```
+
+Fetches and caches public keys from remote providers (Clerk, Auth0, Supabase):
+
+```python
+clerk = jwt.jwks("https://clerk.example.com/.well-known/jwks.json")
+claims, err = clerk.verify(token)
+```

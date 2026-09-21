@@ -1,0 +1,42 @@
+[
+  {
+    "type": "file",
+    "name": "overview",
+    "label": "Overview"
+  },
+  {
+    "type": "file",
+    "name": "server",
+    "label": "Server"
+  },
+  {
+    "type": "file",
+    "name": "telemetry",
+    "label": "Telemetry and logging"
+  },
+  {
+    "type": "file",
+    "name": "openapi",
+    "label": "OpenAPI metadata"
+  },
+  {
+    "type": "file",
+    "name": "i18n",
+    "label": "Internationalization"
+  },
+  {
+    "type": "file",
+    "name": "dependencies",
+    "label": "Dependencies"
+  },
+  {
+    "type": "file",
+    "name": "mcp",
+    "label": "Model Context Protocol (MCP)"
+  },
+  {
+    "type": "file",
+    "name": "remote-sources",
+    "label": "Remote sources"
+  }
+]

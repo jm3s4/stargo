@@ -1,0 +1,76 @@
+---
+title: valkey
+description: In-memory cache operations, counters, and Pub/Sub subscriptions for Valkey and Redis.
+---
+
+# valkey
+
+The `valkey` module connects to Valkey and Redis clusters for caching, atomic counters, and pub/sub.
+
+```python
+load("@std//valkey.star", "valkey")
+```
+
+## Connecting
+
+```python
+load("@std//valkey.star", "valkey")
+load("@std//env.star", "env")
+
+cache = valkey.connect(
+    url = env.get("VALKEY_URL", "redis://localhost:6379/0"),
+    pool_size = 20,
+)
+```
+
+## Methods
+
+### get
+
+```python
+cache.get(key) -> any | None
+```
+
+Fetches a value. JSON values are unmarshaled to lists/dicts automatically. Returns `None` on cache miss.
+
+```python
+cached_user = cache.get("user:" + str(ctx.path["id"]))
+if cached_user:
+    return 200, cached_user
+```
+
+### set
+
+```python
+cache.set(key, value, ttl=None) -> bool
+```
+
+Sets a value. Dicts and lists convert to JSON. `ttl` takes duration strings:
+
+```python
+cache.set("user:123", {"name": "Jane"}, ttl = "15m")
+```
+
+### delete
+
+```python
+cache.delete(*keys) -> int
+```
+
+Deletes keys and returns the count removed:
+
+```python
+cache.delete("user:123", "user:456")
+```
+
+### incr
+
+```python
+cache.incr(key, delta=1) -> int
+```
+
+Atomically increments a key:
+
+```python
+hits = cache.incr("rate:" + ctx.headers.get("x-ip", "local"))
+```

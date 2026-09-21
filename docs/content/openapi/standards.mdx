@@ -1,0 +1,23 @@
+---
+title: Standards compliance
+description: Matrix of industry RFCs, W3C specifications, and OpenAPI standards implemented in stargo.
+---
+
+# Standards compliance
+
+stargo is built on open standards to guarantee client generator compatibility, interoperability, and vendor neutrality.
+
+| Standard               | Scope              | Implementation details                                                                                            |
+| :--------------------- | :----------------- | :---------------------------------------------------------------------------------------------------------------- |
+| OpenAPI 3.2            | API specification  | Native itemSchema for SSE/NDJSON streaming, JSON Schema 2020-12 parity, hierarchical tags, and operation catalogs |
+| JSON Schema 2020-12    | Ingress validation | Validation engine for path, query, header, and body data                                                          |
+| RFC 9457               | Error handling     | Problem Details payloads using application/problem+json                                                           |
+| RFC 9562               | Identifiers        | Native generation and validation of UUIDv7 and UUIDv4                                                             |
+| RFC 9110               | HTTP semantics     | Method handling, status codes, and header casing normalization                                                    |
+| RFC 9111               | Caching            | Conditional validation with SHA-256 ETags and If-None-Match                                                       |
+| W3C Trace Context      | Observability      | Propagation of traceparent and tracestate headers                                                                 |
+| W3C Server-Sent Events | Streaming          | text/event-stream format with retry directives and heartbeats                                                     |
+| RFC 7464 / NDJSON      | Streaming          | Newline-delimited JSON for database cursors                                                                       |
+| RFC 7519 / RFC 7515    | Security           | JWT signing, verification, and remote JWKS key rotation                                                           |
+| RFC 7617               | Authentication     | Basic Authentication header decoding via ctx.basic_auth()                                                         |
+| RFC 3339 / ISO 8601    | Timestamps         | Microsecond UTC formatting and parsing                                                                            |

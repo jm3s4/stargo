@@ -1,0 +1,64 @@
+---
+title: Client SDK generation
+description: Export specifications and generate typed client libraries across TypeScript, Go, Python, and Rust.
+---
+
+# Client SDK generation
+
+Because stargo produces strict OpenAPI 3.2 documents conforming to JSON Schema 2020-12, specifications integrate directly with industry-standard SDK generators.
+
+## Exporting the specification
+
+Export the compiled document using the CLI without starting the server listener:
+
+```bash
+# Export JSON specification
+stargo openapi main.star --output openapi.json
+
+# Export YAML specification
+stargo openapi main.star --format yaml --output openapi.yaml
+```
+
+## TypeScript clients
+
+Generate type definitions and fetch clients using openapi-typescript:
+
+```bash
+npx openapi-typescript openapi.json -o ./src/api/v1.d.ts
+```
+
+Schema contracts map directly to TypeScript types:
+
+```typescript
+import { paths } from "./api/v1";
+
+type User =
+  paths["/users/{id}"]["get"]["responses"][200]["content"]["application/json"];
+```
+
+## Go clients
+
+Generate typed client packages using oapi-codegen:
+
+```bash
+go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen \\
+  -generate types,client \\
+  -package client \\
+  -o client.gen.go openapi.json
+```
+
+## Python clients
+
+Generate Pydantic models using datamodel-code-generator:
+
+```bash
+datamodel-codegen --input openapi.json --output ./models.py
+```
+
+## Rust clients
+
+Generate typed Rust client libraries using progenitor:
+
+```bash
+progenitor --input openapi.json --output ./src/client.rs
+```

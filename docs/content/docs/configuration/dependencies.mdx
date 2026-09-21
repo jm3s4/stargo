@@ -1,0 +1,41 @@
+---
+title: Dependencies configuration
+description: Declare external Git packages and local workspace filesystem modules.
+---
+
+# Dependencies configuration (`[dependencies]`)
+
+The `[dependencies]` table in `stargo.toml` declares third-party Starlark packages imported via the `@<pkg>//<file>.star` grammar.
+
+```toml
+[dependencies]
+crud = { git = "https://github.com/community/stargo_crud", tag = "v1.2.0" }
+auth = { git = "https://github.com/org/stargo_auth", branch = "main" }
+tools = { git = "git@github.com:org/private_tools.git", commit = "4a18f2d" }
+local_lib = { path = "../shared/starlark_lib" }
+```
+
+## Attribute specification
+
+Each dependency must define exactly one source type: a remote `git` repository or a local `path`.
+
+### Remote Git dependencies
+
+| Key      | Type     | Description                                                   |
+| :------- | :------- | :------------------------------------------------------------ |
+| `git`    | `string` | Remote Git repository URL (HTTPS or SSH)                      |
+| `tag`    | `string` | Release tag (mutually exclusive with `branch` and `commit`)   |
+| `branch` | `string` | Target branch (mutually exclusive with `tag` and `commit`)    |
+| `commit` | `string` | Exact commit SHA (mutually exclusive with `tag` and `branch`) |
+
+:::tip Immutable pinning
+When using `stargo mod get` or `stargo mod tidy`, stargo resolves tags and branches to exact Git commit hashes and pins them in `stargo.lock` for reproducible builds.
+:::
+
+### Local path dependencies
+
+| Key    | Type     | Description                                         |
+| :----- | :------- | :-------------------------------------------------- |
+| `path` | `string` | Filesystem directory path relative to `stargo.toml` |
+
+Local path dependencies can't define Git references (`tag`, `branch`, or `commit`).

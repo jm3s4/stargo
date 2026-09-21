@@ -1,0 +1,77 @@
+---
+title: Remote manifest sourcing
+description: Resolve, fetch, verify, and poll manifests from Git, AWS S3, GCS, and HTTP archives.
+---
+
+# Remote manifest sourcing
+
+stargo supports sourcing application manifests directly from remote repositories, cloud object stores, and compressed archives.
+
+Remote sourcing runs a resolution and download phase prior to boot compilation. This enables server nodes to boot directly from centralized Git tags or S3 release artifacts without mounting local volume directories.
+
+## Supported URI schemes
+
+stargo adopts standard URL conventions backed by go-getter:
+
+| Source               | Scheme prefix   | Example URI                                                        |
+| :------------------- | :-------------- | :----------------------------------------------------------------- |
+| Git over HTTPS       | `git::https://` | `git::https://github.com/org/api_manifests.git`                    |
+| Git over SSH         | `git::ssh://`   | `git::ssh://git@github.com/org/api_manifests.git`                  |
+| Git reference        | `?ref=`         | `git::https://github.com/org/api.git?ref=v1.2.0`                   |
+| Subdirectory         | `//`            | `git::https://github.com/org/monorepo.git//services/billing`       |
+| AWS S3               | `s3::https://`  | `s3::https://s3.amazonaws.com/configs/api_release.tar.gz`          |
+| Google Cloud Storage | `gcs::https://` | `gcs::https://www.googleapis.com/storage/v1/b/bucket/o/api.tar.gz` |
+| HTTP archive         | `https://`      | `https://releases.internal.corp/manifests/v2.0.0.tar.gz`           |
+
+## Subdirectory isolation (`//`)
+
+When repositories contain non-manifest files (such as Terraform, Dockerfiles, or CI scripts), use the `//` separator to extract only the target subfolder into the compiler:
+
+```bash
+stargo serve "git::ssh://git@github.com/org/platform.git//apps/storefront?ref=production"
+```
+
+## Checksum validation
+
+To prevent man-in-the-middle or supply chain tampering, append a `checksum` query parameter to verify SHA-256 integrity:
+
+```bash
+stargo serve "https://releases.internal.corp/api.tar.gz?checksum=sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+```
+
+If the archive hash doesn't match, boot halts immediately before files are written to disk.
+
+## Authentication
+
+Authentication relies on host environment variables and agent state:
+
+- Git over SSH: Reads the local `ssh-agent` socket or `~/.ssh/id_rsa`.
+- Private Git over HTTPS: Reads access tokens passed in the URI or standard git credentials:
+
+  ```bash
+  stargo serve "git::https://${GITHUB_TOKEN}@github.com/org/private_api.git"
+  ```
+
+- AWS S3: Uses standard AWS SDK credential chains (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, or IAM Instance Profiles / Pod Identities).
+- Google Cloud Storage: Reads credentials pointed to by `GOOGLE_APPLICATION_CREDENTIALS`.
+
+## Polling and hot reload
+
+Use `--poll-interval` to check remote sources periodically for new Git commit SHAs or S3 version ETags:
+
+```bash
+stargo serve "git::https://github.com/org/api.git?ref=main" --poll-interval 1m
+```
+
+When a change is detected:
+
+1. The engine downloads the new version to an isolated temporary sandbox.
+2. The compiler validates syntax, database connections, and schema integrity.
+3. If compilation succeeds, stargo atomically swaps the active engine pointer without dropping active in-flight HTTP connections.
+4. If compilation fails, the error is written to standard error, and the existing engine continues serving requests.
+
+## CLI flags
+
+- `--cache-dir`: Custom path for fetched assets (defaults to `~/.stargo/cache/sources/<hash>`).
+- `--no-cache`: Disables caching, forcing a fresh download on every restart.
+- `--poll-interval`: Polling duration (such as `30s`, `5m`) for automated remote reloads.

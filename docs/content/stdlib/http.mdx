@@ -1,0 +1,313 @@
+---
+title: http
+description: IANA HTTP status codes, method constants, outbound HTTP client, and request helpers.
+---
+
+# http
+
+The `@std//http.star` module exports standard IANA HTTP status codes, method constants, status text resolvers, and an outbound HTTP client with automatic W3C trace context propagation.
+
+```python
+load("@std//http.star", "http")
+```
+
+## Outbound requests
+
+### get
+
+```python
+http.get(url, headers={}, query={}, timeout="15s") -> Response
+```
+
+Sends an HTTP GET request with query parameters and headers:
+
+```python
+res = http.get(
+    "https://api.github.com/repos/ju4n97/stargo",
+    headers = {
+        "Accept": "application/vnd.github.v3+json",
+        "User-Agent": "stargo-runtime",
+    },
+    query = {"per_page": 10},
+    timeout = "5s",
+)
+
+if not res.ok:
+    return problem.new(res.status, "Upstream GitHub API request failed")
+
+repo = res.json()
+return 200, {"stars": repo["stargazers_count"]}
+```
+
+### post
+
+```python
+http.post(url, body=None, headers={}, timeout="15s") -> Response
+```
+
+Sends an HTTP POST request. Dictionaries and lists passed to `body` are serialized to JSON with `Content-Type: application/json` set automatically:
+
+```python
+res = http.post(
+    "https://api.resend.com/emails",
+    body = {
+        "from": "onboarding@example.com",
+        "to": [ctx.body["email"]],
+        "subject": "Welcome",
+        "html": "<p>Account initialized.</p>",
+    },
+    headers = {"Authorization": "Bearer " + env.require("RESEND_API_KEY")},
+    timeout = "10s",
+)
+
+if not res.ok:
+    return problem.new(http.STATUS_BAD_GATEWAY, "Failed to deliver confirmation email")
+```
+
+### put
+
+```python
+http.put(url, body=None, headers={}, timeout="15s") -> Response
+```
+
+Sends an HTTP PUT request to replace a remote resource:
+
+```python
+res = http.put(
+    "https://storage.provider.internal/buckets/avatars/user_123.png",
+    body = ctx.body["raw_image_bytes"],
+    headers = {"Content-Type": "image/png"},
+    timeout = "30s",
+)
+
+if res.status != http.STATUS_OK and res.status != http.STATUS_CREATED:
+    return problem.new(http.STATUS_BAD_GATEWAY, "Failed to write avatar to storage")
+```
+
+### patch
+
+```python
+http.patch(url, body=None, headers={}, timeout="15s") -> Response
+```
+
+Sends an HTTP PATCH request for partial updates:
+
+```python
+res = http.patch(
+    "https://crm.service.internal/v1/contacts/" + str(ctx.path["id"]),
+    body = {"tier": "enterprise"},
+    timeout = "5s",
+)
+
+if not res.ok:
+    return problem.new(res.status, "Upstream CRM patch failed")
+```
+
+### delete
+
+```python
+http.delete(url, headers={}, timeout="15s") -> Response
+```
+
+Sends an HTTP DELETE request:
+
+```python
+res = http.delete(
+    "https://auth.service.internal/sessions/" + ctx.path["session_id"],
+    headers = {"X-Admin-Key": env.require("INTERNAL_KEY")},
+    timeout = "5s",
+)
+
+if res.status == http.STATUS_NOT_FOUND:
+    return problem.new(http.STATUS_NOT_FOUND, "Session already expired or removed")
+```
+
+### request
+
+```python
+http.request(method, url, body=None, headers={}, query={}, timeout="15s") -> Response
+```
+
+Executes an arbitrary or dynamic HTTP method:
+
+```python
+res = http.request(
+    method = "HEAD",
+    url = "https://cdn.example.com/archive.tar.gz",
+    timeout = "3s",
+)
+
+content_length = res.headers.get("content-length", "0")
+```
+
+## Reusable client
+
+### client
+
+```python
+http.client(base_url="", headers={}, timeout="15s") -> Client
+```
+
+Creates a pre-configured client that shares a base URL, default headers, and timeouts across calls. Relative paths resolve against `base_url`:
+
+```python
+load("@std//http.star", "http")
+load("@std//env.star", "env")
+
+stripe = http.client(
+    base_url = "https://api.stripe.com/v1",
+    headers = {
+        "Authorization": "Bearer " + env.require("STRIPE_SECRET_KEY"),
+        "Stripe-Version": "2024-06-20",
+    },
+    timeout = "10s",
+)
+
+def create_customer(ctx):
+    res = stripe.post("/customers", body = {
+        "email": ctx.body["email"],
+        "name": ctx.body["name"],
+    })
+    if not res.ok:
+        return problem.new(http.STATUS_BAD_GATEWAY, "Customer creation failed")
+
+    customer = res.json()
+    return 201, {"customer_id": customer["id"]}
+```
+
+## Response object
+
+The object returned by outbound request methods:
+
+| Field / Method    | Type                   | Description                                               |
+| :---------------- | :--------------------- | :-------------------------------------------------------- |
+| `res.status`      | `int`                  | Upstream HTTP status code                                 |
+| `res.ok`          | `bool`                 | `True` if status code is in the 2xx range (`200-299`)     |
+| `res.headers`     | `dict[string, string]` | Normalized lowercase response headers                     |
+| `res.json()`      | `function`             | Parses body as JSON; raises error if invalid              |
+| `res.text()`      | `function`             | Decodes body as a UTF-8 string                            |
+| `res.bytes()`     | `function`             | Returns raw unparsed response bytes                       |
+| `res.body_reader` | `reader`               | Live socket reader for direct streaming with `stream.raw` |
+
+## Status text resolver
+
+### status_text
+
+```python
+http.status_text(code) -> string
+```
+
+Returns canonical IANA status text matching Go's `http.StatusText`. Returns an empty string if the code is unrecognized:
+
+```python
+http.status_text(200) # "OK"
+http.status_text(404) # "Not Found"
+http.status_text(418) # "I'm a teapot"
+http.status_text(422) # "Unprocessable Entity"
+http.status_text(504) # "Gateway Timeout"
+```
+
+## Complete HTTP status codes
+
+Every standard status code registered with IANA per RFC 9110 is exported as a constant matching Go's `net/http` definitions.
+
+### 1xx Informational
+
+- `http.STATUS_CONTINUE`: `100`
+- `http.STATUS_SWITCHING_PROTOCOLS`: `101`
+- `http.STATUS_PROCESSING`: `102`
+- `http.STATUS_EARLY_HINTS`: `103`
+
+### 2xx Success
+
+- `http.STATUS_OK`: `200`
+- `http.STATUS_CREATED`: `201`
+- `http.STATUS_ACCEPTED`: `202`
+- `http.STATUS_NON_AUTHORITATIVE_INFO`: `203`
+- `http.STATUS_NO_CONTENT`: `204`
+- `http.STATUS_RESET_CONTENT`: `205`
+- `http.STATUS_PARTIAL_CONTENT`: `206`
+- `http.STATUS_MULTI_STATUS`: `207`
+- `http.STATUS_ALREADY_REPORTED`: `208`
+- `http.STATUS_IM_USED`: `226`
+
+### 3xx Redirection
+
+- `http.STATUS_MULTIPLE_CHOICES`: `300`
+- `http.STATUS_MOVED_PERMANENTLY`: `301`
+- `http.STATUS_FOUND`: `302`
+- `http.STATUS_SEE_OTHER`: `303`
+- `http.STATUS_NOT_MODIFIED`: `304`
+- `http.STATUS_USE_PROXY`: `305`
+- `http.STATUS_TEMPORARY_REDIRECT`: `307`
+- `http.STATUS_PERMANENT_REDIRECT`: `308`
+
+### 4xx Client error
+
+- `http.STATUS_BAD_REQUEST`: `400`
+- `http.STATUS_UNAUTHORIZED`: `401`
+- `http.STATUS_PAYMENT_REQUIRED`: `402`
+- `http.STATUS_FORBIDDEN`: `403`
+- `http.STATUS_NOT_FOUND`: `404`
+- `http.STATUS_METHOD_NOT_ALLOWED`: `405`
+- `http.STATUS_NOT_ACCEPTABLE`: `406`
+- `http.STATUS_PROXY_AUTH_REQUIRED`: `407`
+- `http.STATUS_REQUEST_TIMEOUT`: `408`
+- `http.STATUS_CONFLICT`: `409`
+- `http.STATUS_GONE`: `410`
+- `http.STATUS_LENGTH_REQUIRED`: `411`
+- `http.STATUS_PRECONDITION_FAILED`: `412`
+- `http.STATUS_PAYLOAD_TOO_LARGE`: `413`
+- `http.STATUS_REQUEST_ENTITY_TOO_LARGE`: `413`
+- `http.STATUS_REQUEST_URI_TOO_LONG`: `414`
+- `http.STATUS_UNSUPPORTED_MEDIA_TYPE`: `415`
+- `http.STATUS_REQUESTED_RANGE_NOT_SATISFIABLE`: `416`
+- `http.STATUS_EXPECTATION_FAILED`: `417`
+- `http.STATUS_TEAPOT`: `418`
+- `http.STATUS_MISDIRECTED_REQUEST`: `421`
+- `http.STATUS_UNPROCESSABLE_ENTITY`: `422`
+- `http.STATUS_LOCKED`: `423`
+- `http.STATUS_FAILED_DEPENDENCY`: `424`
+- `http.STATUS_TOO_EARLY`: `425`
+- `http.STATUS_UPGRADE_REQUIRED`: `426`
+- `http.STATUS_PRECONDITION_REQUIRED`: `428`
+- `http.STATUS_TOO_MANY_REQUESTS`: `429`
+- `http.STATUS_REQUEST_HEADER_FIELDS_TOO_LARGE`: `431`
+- `http.STATUS_UNAVAILABLE_FOR_LEGAL_REASONS`: `451`
+
+### 5xx Server error
+
+- `http.STATUS_INTERNAL_SERVER_ERROR`: `500`
+- `http.STATUS_NOT_IMPLEMENTED`: `501`
+- `http.STATUS_BAD_GATEWAY`: `502`
+- `http.STATUS_SERVICE_UNAVAILABLE`: `503`
+- `http.STATUS_GATEWAY_TIMEOUT`: `504`
+- `http.STATUS_HTTP_VERSION_NOT_SUPPORTED`: `505`
+- `http.STATUS_VARIANT_ALSO_NEGOTIATES`: `506`
+- `http.STATUS_INSUFFICIENT_STORAGE`: `507`
+- `http.STATUS_LOOP_DETECTED`: `508`
+- `http.STATUS_NOT_EXTENDED`: `510`
+- `http.STATUS_NETWORK_AUTHENTICATION_REQUIRED`: `511`
+
+## Method constants
+
+- `http.METHOD_GET`: `"GET"`
+- `http.METHOD_POST`: `"POST"`
+- `http.METHOD_PUT`: `"PUT"`
+- `http.METHOD_PATCH`: `"PATCH"`
+- `http.METHOD_DELETE`: `"DELETE"`
+- `http.METHOD_OPTIONS`: `"OPTIONS"`
+- `http.METHOD_HEAD`: `"HEAD"`
+- `http.METHOD_CONNECT`: `"CONNECT"`
+- `http.METHOD_TRACE`: `"TRACE"`
+
+## Standard header constants
+
+- `http.HEADER_AUTHORIZATION`: `"authorization"`
+- `http.HEADER_CONTENT_TYPE`: `"content-type"`
+- `http.HEADER_ACCEPT`: `"accept"`
+- `http.HEADER_USER_AGENT`: `"user-agent"`
+- `http.HEADER_RETRY_AFTER`: `"retry-after"`
+- `http.HEADER_IF_NONE_MATCH`: `"if-none-match"`
+- `http.HEADER_ETAG`: `"etag"`
+- `http.HEADER_LOCATION`: `"location"`

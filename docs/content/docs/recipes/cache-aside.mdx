@@ -1,0 +1,87 @@
+---
+title: Cache-aside with Valkey
+description: Check cache entries before querying PostgreSQL, populating the cache on miss with expiration TTLs.
+---
+
+# Cache-aside with Valkey
+
+This recipe demonstrates the cache-aside pattern using Valkey and PostgreSQL.
+
+## Implementation
+
+```python
+load("@std//route.star", "route")
+load("@std//schema.star", "s")
+load("@std//sql.star", "postgres")
+load("@std//valkey.star", "valkey")
+load("@std//problem.star", "problem")
+load("@std//env.star", "env")
+
+db = postgres.connect(url = env.require("DATABASE_URL"))
+
+cache = valkey.connect(url = env.require("VALKEY_URL"))
+
+User = s.object("User", {
+    "id": s.int(),
+    "email": s.string(),
+    "role": s.string(),
+})
+
+def get_user_handler(ctx):
+    user_id = ctx.path["id"]
+    cache_key = "user:" + str(user_id)
+
+    # 1. Inspect cache
+    cached = cache.get(cache_key)
+    if cached:
+        return 200, cached
+
+    # 2. Query database on cache miss
+    user = db.query_one("SELECT id, email, role FROM users WHERE id = :id", id = user_id)
+    if not user:
+        return problem.new(404, "User not found")
+
+    # 3. Populate cache with 15-minute expiration
+    cache.set(cache_key, user, ttl = "15m")
+
+    return 200, user
+
+route.get(
+    "/users/{id}",
+    summary = "Get user with cache fallback",
+    input = {"path": {"id": s.int(min = 1)}},
+    output = {
+        200: User,
+        404: problem.new(404),
+    },
+    handler = get_user_handler,
+)
+```
+
+## Cache invalidation on update
+
+When mutating the user record, remove the cached key:
+
+```python
+def update_user_handler(ctx):
+    user_id = ctx.path["id"]
+    new_role = ctx.body["role"]
+
+    rows = db.exec("UPDATE users SET role = :role WHERE id = :id", role = new_role, id = user_id)
+    if rows == 0:
+        return problem.new(404, "User not found")
+
+    # Invalidate cache key
+    cache.delete("user:" + str(user_id))
+
+    return 200, {"id": user_id, "role": new_role}
+
+route.patch(
+    "/users/{id}",
+    input = {
+        "path": {"id": s.int(min = 1)},
+        "body": s.object({"role": s.string()}, required = ["role"]),
+    },
+    handler = update_user_handler,
+)
+```

@@ -1,0 +1,27 @@
+---
+title: job
+description: Background cron schedules and interval tasks with distributed locking.
+---
+
+# job
+
+The `job` module registers scheduled tasks that run in the background.
+
+```python
+load("@std//job.star", "job")
+load("//connections.star", "db", "cache")
+
+def cleanup(ctx):
+    db.exec("DELETE FROM sessions WHERE expired < :now", now = ctx.now)
+
+job.schedule(
+    name = "cleanup_sessions",
+    schedule = "0 3 * * *",
+    timeout = "10m",
+    overlap = False,
+    lock = cache,
+    handler = cleanup,
+)
+```
+
+Setting `lock = cache` acquires a lease on Valkey so only one container runs the job in a cluster.

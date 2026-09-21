@@ -1,5 +1,5 @@
 FROM gcr.io/distroless/static-debian12:nonroot
 ARG TARGETPLATFORM
-COPY ${TARGETPLATFORM}/hclapi /hclapi
+COPY ${TARGETPLATFORM}/stargo /stargo
 USER nonroot:nonroot
-ENTRYPOINT ["/hclapi"]
+ENTRYPOINT ["/stargo"]

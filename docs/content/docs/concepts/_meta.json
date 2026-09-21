@@ -6,18 +6,18 @@
   },
   {
     "type": "file",
+    "name": "starlark",
+    "label": "Starlark execution model"
+  },
+  {
+    "type": "file",
     "name": "context",
     "label": "Execution context"
   },
   {
     "type": "file",
-    "name": "pipelines",
-    "label": "Pipelines and steps"
-  },
-  {
-    "type": "file",
-    "name": "expressions",
-    "label": "Expressions and built-ins"
+    "name": "contracts",
+    "label": "Contracts and validation"
   },
   {
     "type": "file",
