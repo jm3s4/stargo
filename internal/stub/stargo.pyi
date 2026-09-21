@@ -244,54 +244,39 @@ problem: _ProblemModule
 
 class Cursor(Iterator[Dict[str, Any]]): ...
 
+class Result:
+    ok: bool
+    rows_affected: int
+    affected: int
+    code: Optional[str]
+    error: Optional[str]
+    message: Optional[str]
+
+    def __bool__(self) -> bool: ...
+
 class Tx:
     def query(self, query: str, **params: Any) -> List[Dict[str, Any]]: ...
     def query_one(self, query: str, **params: Any) -> Optional[Dict[str, Any]]: ...
-    def exec(self, query: str, **params: Any) -> int: ...
+    def exec(self, query: str, **params: Any) -> Result: ...
 
 class DB:
     def query(self, query: str, **params: Any) -> List[Dict[str, Any]]: ...
     def query_one(self, query: str, **params: Any) -> Optional[Dict[str, Any]]: ...
-    def exec(self, query: str, **params: Any) -> int: ...
+    def exec(self, query: str, **params: Any) -> Result: ...
     def stream(self, query: str, **params: Any) -> Cursor: ...
     def tx(self, fn: Callable[[Tx], Any]) -> Any: ...
     def close(self) -> None: ...
 
-class _SQLModule:
+class Dialect:
+    def __call__(
+        self,
+        url: str,
+        max_open: int = 25,
+        max_idle: int = 5,
+        idle_timeout: str = "5m",
+        max_lifetime: str = "",
+    ) -> DB: ...
     def connect(
-        self,
-        driver: str,
-        url: str,
-        max_open: int = 25,
-        max_idle: int = 5,
-        idle_timeout: str = "5m",
-        max_lifetime: str = "",
-    ) -> DB: ...
-    def postgres(
-        self,
-        url: str,
-        max_open: int = 25,
-        max_idle: int = 5,
-        idle_timeout: str = "5m",
-        max_lifetime: str = "",
-    ) -> DB: ...
-    def sqlserver(
-        self,
-        url: str,
-        max_open: int = 25,
-        max_idle: int = 5,
-        idle_timeout: str = "5m",
-        max_lifetime: str = "",
-    ) -> DB: ...
-    def sqlite(
-        self,
-        url: str,
-        max_open: int = 25,
-        max_idle: int = 5,
-        idle_timeout: str = "5m",
-        max_lifetime: str = "",
-    ) -> DB: ...
-    def mysql(
         self,
         url: str,
         max_open: int = 25,
@@ -300,7 +285,19 @@ class _SQLModule:
         max_lifetime: str = "",
     ) -> DB: ...
 
+class _SQLModule:
+    postgres: Dialect
+    sqlserver: Dialect
+    sqlite: Dialect
+    mysql: Dialect
+
+# Module-level exports for @std//sql.star
 sql: _SQLModule
+
+postgres: Dialect
+sqlserver: Dialect
+sqlite: Dialect
+mysql: Dialect
 
 # -----------------------------------------------------------------------------
 # @std//http.star

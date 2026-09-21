@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +28,103 @@ type sqlExecutor interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
+// ResultValue represents the outcome of an executed modifying SQL statement.
+// It exposes structured execution metadata matching http.ResponseValue conventions.
+type ResultValue struct {
+	rowsAffected int64
+	ok           bool
+	errCode      string
+	errMessage   string
+	fullError    string
+}
+
+// String implements [starlark.Value].
+func (rv *ResultValue) String() string {
+	if rv.ok {
+		return fmt.Sprintf("<Result rows_affected=%d>", rv.rowsAffected)
+	}
+	if rv.errCode != "" {
+		return fmt.Sprintf("<Result error=%q code=%q>", rv.fullError, rv.errCode)
+	}
+	return fmt.Sprintf("<Result error=%q>", rv.fullError)
+}
+
+// Type implements [starlark.Value].
+func (rv *ResultValue) Type() string {
+	return "Result"
+}
+
+// Freeze implements [starlark.Value].
+func (rv *ResultValue) Freeze() {
+}
+
+// Truth implements [starlark.Value]. Returns True if the statement succeeded without error.
+func (rv *ResultValue) Truth() starlark.Bool {
+	return starlark.Bool(rv.ok)
+}
+
+// Hash implements [starlark.Value].
+func (rv *ResultValue) Hash() (uint32, error) {
+	return 0, errors.New("unhashable type: Result")
+}
+
+// RowsAffected returns the number of database rows affected by the statement.
+func (rv *ResultValue) RowsAffected() int64 {
+	return rv.rowsAffected
+}
+
+// Ok reports whether the statement executed successfully without driver errors.
+func (rv *ResultValue) Ok() bool {
+	return rv.ok
+}
+
+// ErrCode returns the database engine-specific error code string, if any.
+func (rv *ResultValue) ErrCode() string {
+	return rv.errCode
+}
+
+// FullError returns the complete diagnostic error description.
+func (rv *ResultValue) FullError() string {
+	return rv.fullError
+}
+
+// ErrMessage returns the underlying driver error message string.
+func (rv *ResultValue) ErrMessage() string {
+	return rv.errMessage
+}
+
+// Attr resolves property attribute names on ResultValue.
+func (rv *ResultValue) Attr(name string) (starlark.Value, error) {
+	switch name {
+	case "rows_affected", "affected":
+		return starlark.MakeInt64(rv.rowsAffected), nil
+	case "ok":
+		return starlark.Bool(rv.ok), nil
+	case "error":
+		if rv.ok {
+			return starlark.None, nil
+		}
+		return starlark.String(rv.fullError), nil
+	case "code":
+		if rv.errCode == "" {
+			return starlark.None, nil
+		}
+		return starlark.String(rv.errCode), nil
+	case "message":
+		if rv.ok {
+			return starlark.None, nil
+		}
+		return starlark.String(rv.errMessage), nil
+	default:
+		return nil, nil
+	}
+}
+
+// AttrNames returns all supported attribute names on ResultValue.
+func (rv *ResultValue) AttrNames() []string {
+	return []string{"rows_affected", "affected", "ok", "error", "code", "message"}
+}
+
 // Value wraps a database connection pool as an attribute-accessible Starlark value.
 type Value struct {
 	db      *sql.DB
@@ -38,26 +136,26 @@ func NewDBValue(db *sql.DB, dialect Dialect) *Value {
 	return &Value{db: db, dialect: dialect}
 }
 
-// String implements [Starlark.Value].
+// String implements [starlark.Value].
 func (dv *Value) String() string {
 	return fmt.Sprintf("<DB %s>", dv.dialect)
 }
 
-// Type implements [Starlark.Value].
+// Type implements [starlark.Value].
 func (dv *Value) Type() string {
 	return "DB"
 }
 
-// Freeze implements [Starlark.Value].
+// Freeze implements [starlark.Value].
 func (dv *Value) Freeze() {
 }
 
-// Truth implements [Starlark.Value].
+// Truth implements [starlark.Value].
 func (dv *Value) Truth() starlark.Bool {
 	return starlark.True
 }
 
-// Hash implements [Starlark.Value].
+// Hash implements [starlark.Value].
 func (dv *Value) Hash() (uint32, error) {
 	return 0, errors.New("unhashable type: DB")
 }
@@ -112,7 +210,7 @@ func (dv *Value) builtinQueryOne(
 	return execQueryOne(getContext(thread), dv.db, dv.dialect, b.Name(), args, kwargs)
 }
 
-// builtinExec executes an INSERT, UPDATE, or DELETE and returns rows affected.
+// builtinExec executes an INSERT, UPDATE, DELETE, or procedure statement and returns a ResultValue.
 func (dv *Value) builtinExec(
 	thread *starlark.Thread,
 	b *starlark.Builtin,
@@ -155,7 +253,7 @@ func (dv *Value) builtinStream(
 	return &CursorValue{rows: rows, cols: cols, colTypes: colTypes}, nil
 }
 
-// builtinTx executes a callback inside an atomic transaction, rolling back on error or problem details.
+// builtinTx executes a callback inside an atomic transaction, rolling back on error, problem details, or failed Result.
 func (dv *Value) builtinTx(
 	thread *starlark.Thread,
 	b *starlark.Builtin,
@@ -182,6 +280,11 @@ func (dv *Value) builtinTx(
 
 	// Automatic rollback when callback returns an RFC 9457 Problem Details object
 	if _, isProblem := problem.ExtractProblem(result); isProblem {
+		return result, nil
+	}
+
+	// Automatic rollback when callback returns a failed Result
+	if resVal, isResult := result.(*ResultValue); isResult && !resVal.ok {
 		return result, nil
 	}
 
@@ -274,7 +377,7 @@ func (tv *TxValue) builtinQueryOne(
 	return execQueryOne(getContext(thread), tv.tx, tv.dialect, b.Name(), args, kwargs)
 }
 
-// builtinExec executes a modifying SQL statement inside this transaction.
+// builtinExec executes a modifying SQL statement inside this transaction and returns a ResultValue.
 func (tv *TxValue) builtinExec(
 	thread *starlark.Thread,
 	b *starlark.Builtin,
@@ -340,7 +443,7 @@ func execQueryOne(
 	return scanSingleRow(rows)
 }
 
-// execExec compiles and runs mutation queries, returning rows affected.
+// execExec compiles and runs mutation queries, returning an inspectable ResultValue.
 func execExec(
 	ctx context.Context,
 	exec sqlExecutor,
@@ -361,15 +464,32 @@ func execExec(
 
 	res, err := exec.ExecContext(ctx, compiled, sqlArgs...)
 	if err != nil {
-		return nil, wrapDriverError(name, err)
+		code, msg, fullErr := extractDriverError(name, err)
+		return &ResultValue{
+			rowsAffected: 0,
+			ok:           false,
+			errCode:      code,
+			errMessage:   msg,
+			fullError:    fullErr,
+		}, nil
 	}
 
 	affected, err := res.RowsAffected()
 	if err != nil {
-		return nil, wrapDriverError(name, err)
+		code, msg, fullErr := extractDriverError(name, err)
+		return &ResultValue{
+			rowsAffected: 0,
+			ok:           false,
+			errCode:      code,
+			errMessage:   msg,
+			fullError:    fullErr,
+		}, nil
 	}
 
-	return starlark.MakeInt64(affected), nil
+	return &ResultValue{
+		rowsAffected: affected,
+		ok:           true,
+	}, nil
 }
 
 // CursorValue wraps active database rows for streamable iteration.
@@ -379,31 +499,31 @@ type CursorValue struct {
 	colTypes []*sql.ColumnType
 }
 
-// String implements [Starlark.Value].
+// String implements [starlark.Value].
 func (cv *CursorValue) String() string {
 	return "<cursor>"
 }
 
-// Type implements [Starlark.Value].
+// Type implements [starlark.Value].
 func (cv *CursorValue) Type() string {
 	return "Cursor"
 }
 
-// Freeze implements [Starlark.Value].
+// Freeze implements [starlark.Value].
 func (cv *CursorValue) Freeze() {
 }
 
-// Truth implements [Starlark.Value].
+// Truth implements [starlark.Value].
 func (cv *CursorValue) Truth() starlark.Bool {
 	return starlark.True
 }
 
-// Hash implements [Starlark.Value].
+// Hash implements [starlark.Value].
 func (cv *CursorValue) Hash() (uint32, error) {
 	return 0, errors.New("unhashable type: Cursor")
 }
 
-// Iterate implements [Starlark.Value].
+// Iterate implements [starlark.Value].
 func (cv *CursorValue) Iterate() starlark.Iterator {
 	return &cursorIterator{cursor: cv}
 }
@@ -565,23 +685,43 @@ func isBinaryType(typeName string) bool {
 	return upper == "BYTEA" || upper == "IMAGE" || strings.Contains(upper, "BLOB") || strings.Contains(upper, "BINARY")
 }
 
-// wrapDriverError unwraps driver-specific error codes into structured error messages.
-func wrapDriverError(name string, err error) error {
+// extractDriverError extracts engine-specific error codes, messages, and canonical formats.
+func extractDriverError(name string, err error) (code, message, fullError string) {
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
-		return fmt.Errorf("%s: postgres [%s]: %s (constraint: %s)", name, pgErr.Code, pgErr.Message, pgErr.ConstraintName)
+		code = pgErr.Code
+		message = pgErr.Message
+		fullError = fmt.Sprintf("%s: postgres [%s]: %s (constraint: %s)", name, pgErr.Code, pgErr.Message, pgErr.ConstraintName)
+		return code, message, fullError
 	}
 
 	if msErr, ok := errors.AsType[mssql.Error](err); ok {
-		return fmt.Errorf("%s: sqlserver [%d]: %s", name, msErr.Number, msErr.Message)
+		code = strconv.Itoa(int(msErr.Number))
+		message = msErr.Message
+		fullError = fmt.Sprintf("%s: sqlserver [%d]: %s", name, msErr.Number, msErr.Message)
+		return code, message, fullError
 	}
 
 	if myErr, ok := errors.AsType[*mysql.MySQLError](err); ok {
-		return fmt.Errorf("%s: mysql [%d]: %s", name, myErr.Number, myErr.Message)
+		code = strconv.Itoa(int(myErr.Number))
+		message = myErr.Message
+		fullError = fmt.Sprintf("%s: mysql [%d]: %s", name, myErr.Number, myErr.Message)
+		return code, message, fullError
 	}
 
 	if sqErr, ok := errors.AsType[*sqlite.Error](err); ok {
-		return fmt.Errorf("%s: sqlite [%d]: %s", name, sqErr.Code(), sqErr.Error())
+		code = strconv.Itoa(sqErr.Code())
+		message = sqErr.Error()
+		fullError = fmt.Sprintf("%s: sqlite [%d]: %s", name, sqErr.Code(), sqErr.Error())
+		return code, message, fullError
 	}
 
-	return fmt.Errorf("%s: %w", name, err)
+	message = err.Error()
+	fullError = fmt.Sprintf("%s: %s", name, err.Error())
+	return code, message, fullError
+}
+
+// wrapDriverError unwraps driver-specific error codes into structured error messages.
+func wrapDriverError(name string, err error) error {
+	_, _, fullErr := extractDriverError(name, err)
+	return errors.New(fullErr)
 }

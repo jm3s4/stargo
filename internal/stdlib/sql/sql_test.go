@@ -11,11 +11,22 @@ import (
 	customsql "github.com/ju4n97/stargo/internal/stdlib/sql"
 )
 
-// TestSQL_ModuleExports verifies the presence of connect and all dialect constructors on the sql module.
+// TestSQL_ModuleExports verifies the presence of all dialect constructors
+// both under the sql namespace struct and as direct module exports.
 func TestSQL_ModuleExports(t *testing.T) {
 	t.Parallel()
 
 	mod := customsql.Module()
+
+	// Verify direct exports
+	directSymbols := []string{"sql", "postgres", "sqlserver", "sqlite", "mysql"}
+	for _, sym := range directSymbols {
+		if _, ok := mod[sym]; !ok {
+			t.Errorf("module missing direct export %q", sym)
+		}
+	}
+
+	// Verify attributes on the sql namespace struct
 	sqlVal, ok := mod["sql"]
 	if !ok {
 		t.Fatal("expected 'sql' export in module")
@@ -26,64 +37,50 @@ func TestSQL_ModuleExports(t *testing.T) {
 		t.Fatalf("expected *starlarkstruct.Struct, got %T", sqlVal)
 	}
 
-	methods := []string{"connect", "postgres", "sqlserver", "sqlite", "mysql"}
+	methods := []string{"postgres", "sqlserver", "sqlite", "mysql"}
 	for _, method := range methods {
 		attr, err := sqlStruct.Attr(method)
 		if err != nil || attr == nil {
-			t.Errorf("sql struct missing method %q", method)
+			t.Errorf("sql struct missing dialect %q", method)
 		}
 	}
 }
 
-// TestSQL_Connect verifies generic driver connection and pool parameter configuration.
-func TestSQL_Connect(t *testing.T) {
+// TestSQL_DialectConnect verifies connection pool initialization on dialect constructors.
+func TestSQL_DialectConnect(t *testing.T) {
 	t.Parallel()
 
 	mod := customsql.Module()
-	sqlStruct := mod["sql"].(*starlarkstruct.Struct)
-	connectFn, _ := sqlStruct.Attr("connect")
+	sqliteVal := mod["sqlite"].(*customsql.DialectValue)
+	connectFn, err := sqliteVal.Attr("connect")
+	if err != nil || connectFn == nil {
+		t.Fatalf("sqlite missing .connect method: %v", err)
+	}
+
 	thread := &starlark.Thread{Name: "test"}
+	kwargs := []starlark.Tuple{
+		{starlark.String("url"), starlark.String("file:memdb1?mode=memory&cache=shared")},
+		{starlark.String("max_open"), starlark.MakeInt(1)},
+	}
 
-	t.Run("valid sqlite in-memory connection", func(t *testing.T) {
-		t.Parallel()
-
-		args := starlark.Tuple{starlark.String("sqlite")}
-		kwargs := []starlark.Tuple{
-			{starlark.String("url"), starlark.String("file:memdb1?mode=memory&cache=shared")},
-			{starlark.String("max_open"), starlark.MakeInt(1)},
-		}
-
-		res, err := connectFn.(starlark.Callable).CallInternal(thread, args, kwargs)
-		if err != nil {
-			t.Fatalf("connect unexpected error: %v", err)
-		}
-		if res.Type() != "DB" {
-			t.Errorf("Type() = %q, want 'DB'", res.Type())
-		}
-	})
-
-	t.Run("unsupported driver", func(t *testing.T) {
-		t.Parallel()
-
-		args := starlark.Tuple{starlark.String("oracle")}
-		kwargs := []starlark.Tuple{{starlark.String("url"), starlark.String("oracle://test")}}
-
-		_, err := connectFn.(starlark.Callable).CallInternal(thread, args, kwargs)
-		if err == nil {
-			t.Fatal("expected error on unsupported driver, got nil")
-		}
-	})
+	res, err := connectFn.(starlark.Callable).CallInternal(thread, nil, kwargs)
+	if err != nil {
+		t.Fatalf("connect unexpected error: %v", err)
+	}
+	if res.Type() != "DB" {
+		t.Errorf("Type() = %q, want 'DB'", res.Type())
+	}
 }
 
-// TestSQL_Integration verifies loading @std//sql.star via the sql namespace and executing queries on SQLite.
+// TestSQL_Integration verifies loading @std//sql.star via direct dialect imports and executing queries on SQLite.
 func TestSQL_Integration(t *testing.T) {
 	t.Parallel()
 
 	scripts := map[string]string{
 		"main.star": `
-load("@std//sql.star", "sql")
+load("@std//sql.star", "sqlite")
 
-db = sql.sqlite(url = "file:inttest?mode=memory&cache=shared", max_open = 1)
+db = sqlite.connect(url = "file:inttest?mode=memory&cache=shared", max_open = 1)
 
 db.exec("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT)")
 db.exec("INSERT INTO users (id, username) VALUES (:id, :username)", id = 101, username = "jane")

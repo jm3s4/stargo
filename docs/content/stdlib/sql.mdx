@@ -11,21 +11,7 @@ The `sql` module provides connection pooling and query execution for PostgreSQL,
 load("@std//sql.star", "postgres", "mysql", "sqlite", "sqlserver")
 ```
 
-## Connecting
-
-```python
-load("@std//sql.star", "postgres")
-load("@std//env.star", "env")
-
-db = postgres.connect(
-    url = env.require("DATABASE_URL"),
-    max_open = 25,
-    max_idle = 5,
-    idle_timeout = "5m",
-)
-```
-
-Drivers rewrite `:name` placeholders to their native wire format (`$1` for Postgres, `?` for MySQL, `@p1` for SQL Server) at boot time.
+Drivers rewrite `:name` placeholders to their native wire format (`$1` for Postgres, `?` for MySQL/SQLite, `@p1` for SQL Server) at runtime.
 
 ## Query methods
 
@@ -35,12 +21,12 @@ Drivers rewrite `:name` placeholders to their native wire format (`$1` for Postg
 db.query_one(query, **params) -> dict | None
 ```
 
-Runs a query expecting zero or one row:
+Runs a query expecting zero or one row. Returns `None` if no rows match:
 
 ```python
 user = db.query_one("SELECT id, name FROM users WHERE id = :id", id = ctx.path["id"])
 if not user:
-    return 404, None
+    return problem.not_found("User does not exist")
 return 200, user
 ```
 
@@ -60,13 +46,35 @@ return 200, users
 ### exec
 
 ```python
-db.exec(query, **params) -> int
+db.exec(query, **params) -> Result
 ```
 
-Executes `INSERT`, `UPDATE`, or `DELETE` statements. Returns rows affected:
+Executes modifying statements (`INSERT`, `UPDATE`, `DELETE`, or stored procedures).
+
+Returns a `Result` object that encapsulates execution status and error codes without halting execution on database constraint failures.
+
+#### Result Attributes
+
+| Field / Attribute   | Type             | Description                                                   |
+| :------------------ | :--------------- | :------------------------------------------------------------ |
+| `res.ok`            | `bool`           | `True` if statement executed without error                    |
+| `res.rows_affected` | `int`            | Number of affected rows (alias: `res.affected`)               |
+| `res.code`          | `string \| None` | Native driver error code (e.g. `"2627"`, `"23505"`, `"1062"`) |
+| `res.error`         | `string \| None` | Full diagnostic error string                                  |
+| `res.message`       | `string \| None` | Driver error message                                          |
+
+#### Handling database constraint errors
 
 ```python
-affected = db.exec("UPDATE users SET active = false WHERE id = :id", id = ctx.path["id"])
+res = db.exec("INSERT INTO users (email) VALUES (:email)", email = ctx.body["email"])
+
+if not res.ok:
+    # 23505 = Postgres unique violation; 2627/2601 = SQL Server; 1062 = MySQL
+    if res.code in ("23505", "2627", "2601", "1062"):
+        return problem.new(409, "Email already registered")
+    return problem.new(500, res.error)
+
+print("Rows affected:", res.rows_affected)
 ```
 
 ### tx
@@ -75,12 +83,18 @@ affected = db.exec("UPDATE users SET active = false WHERE id = :id", id = ctx.pa
 db.tx(fn) -> any
 ```
 
-Wraps a function in an atomic database transaction. If the function returns a `problem` or halts with an error, the transaction rolls back:
+Wraps a callback in an atomic transaction. Automatically rolls back if the callback raises an unhandled error, returns an RFC 9457 `problem` payload, or returns a non-ok `Result`:
 
 ```python
 def transfer(tx):
-    tx.exec("UPDATE accounts SET balance = balance - 50 WHERE id = 1")
-    tx.exec("UPDATE accounts SET balance = balance + 50 WHERE id = 2")
+    res1 = tx.exec("UPDATE accounts SET balance = balance - 50 WHERE id = 1")
+    if not res1.ok:
+        return res1
+
+    res2 = tx.exec("UPDATE accounts SET balance = balance + 50 WHERE id = 2")
+    if not res2.ok:
+        return res2
+
     return True
 
 db.tx(transfer)

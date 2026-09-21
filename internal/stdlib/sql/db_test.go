@@ -3,6 +3,7 @@ package sql_test
 import (
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"io"
 	"testing"
 
@@ -13,73 +14,94 @@ import (
 	customsql "github.com/ju4n97/stargo/internal/stdlib/sql"
 )
 
+// mockDriver satisfies [driver.Driver] for unit test verification.
 type mockDriver struct{}
 
+// Open implements [driver.Driver].
 func (m *mockDriver) Open(name string) (driver.Conn, error) {
 	return &mockConn{}, nil
 }
 
+// mockConn satisfies [driver.Conn].
 type mockConn struct{}
 
+// Prepare implements [driver.Conn].
 func (c *mockConn) Prepare(query string) (driver.Stmt, error) {
 	return &mockStmt{query: query}, nil
 }
 
+// Close implements [driver.Conn].
 func (c *mockConn) Close() error {
 	return nil
 }
 
+// Begin implements [driver.Conn].
 func (c *mockConn) Begin() (driver.Tx, error) {
 	return &mockTx{}, nil
 }
 
+// mockTx satisfies [driver.Tx].
 type mockTx struct {
 	committed  bool
 	rolledBack bool
 }
 
+// Commit implements [driver.Tx].
 func (t *mockTx) Commit() error {
 	t.committed = true
 	return nil
 }
 
+// Rollback implements [driver.Tx].
 func (t *mockTx) Rollback() error {
 	t.rolledBack = true
 	return nil
 }
 
+// mockStmt satisfies [driver.Stmt].
 type mockStmt struct {
 	query string
 }
 
+// Close implements [driver.Stmt].
 func (s *mockStmt) Close() error {
 	return nil
 }
 
+// NumInput implements [driver.Stmt].
 func (s *mockStmt) NumInput() int {
 	return -1
 }
 
+// Exec implements [driver.Stmt].
 func (s *mockStmt) Exec(args []driver.Value) (driver.Result, error) {
+	if s.query == "FAIL_QUERY" {
+		return nil, errors.New("simulated database execution error")
+	}
 	return driver.RowsAffected(1), nil
 }
 
+// Query implements [driver.Stmt].
 func (s *mockStmt) Query(args []driver.Value) (driver.Rows, error) {
 	return &mockRows{}, nil
 }
 
+// mockRows satisfies [driver.Rows].
 type mockRows struct {
 	step int
 }
 
+// Columns implements [driver.Rows].
 func (r *mockRows) Columns() []string {
 	return []string{"id", "username"}
 }
 
+// Close implements [driver.Rows].
 func (r *mockRows) Close() error {
 	return nil
 }
 
+// Next implements [driver.Rows].
 func (r *mockRows) Next(dest []driver.Value) error {
 	if r.step >= 1 {
 		return io.EOF
@@ -154,7 +176,7 @@ func TestDB_QueryOne(t *testing.T) {
 	}
 }
 
-// TestDB_Exec verifies rows affected count return value.
+// TestDB_Exec verifies that exec returns a ResultValue with rows affected count on successful mutations.
 func TestDB_Exec(t *testing.T) {
 	t.Parallel()
 
@@ -167,13 +189,56 @@ func TestDB_Exec(t *testing.T) {
 		t.Fatalf("exec error: %v", err)
 	}
 
-	affected, _ := res.(starlark.Int).Int64()
-	if affected != 1 {
-		t.Errorf("affected = %d, want 1", affected)
+	resultVal, ok := res.(*customsql.ResultValue)
+	if !ok {
+		t.Fatalf("expected *customsql.ResultValue, got %T", res)
+	}
+
+	if !resultVal.Ok() {
+		t.Errorf("expected ok = true, got false (%s)", resultVal.FullError())
+	}
+	if resultVal.RowsAffected() != 1 {
+		t.Errorf("rows_affected = %d, want 1", resultVal.RowsAffected())
+	}
+
+	affectedAttr, err := resultVal.Attr("rows_affected")
+	if err != nil || affectedAttr.(starlark.Int).BigInt().Int64() != 1 {
+		t.Errorf("attr rows_affected = %v, want 1", affectedAttr)
 	}
 }
 
-// TestDB_TxCommit verifies successful transaction commit.
+// TestDB_Exec_Error verifies that exec captures driver errors inside ResultValue rather than raising a fatal error.
+func TestDB_Exec_Error(t *testing.T) {
+	t.Parallel()
+
+	db := newTestDB()
+	thread := &starlark.Thread{Name: "test"}
+	fn, _ := db.Attr("exec")
+
+	res, err := fn.(starlark.Callable).CallInternal(thread, starlark.Tuple{starlark.String("FAIL_QUERY")}, nil)
+	if err != nil {
+		t.Fatalf("expected exec to return ResultValue, got fatal error: %v", err)
+	}
+
+	resultVal, ok := res.(*customsql.ResultValue)
+	if !ok {
+		t.Fatalf("expected *customsql.ResultValue, got %T", res)
+	}
+
+	if resultVal.Ok() {
+		t.Fatal("expected ok = false, got true")
+	}
+	if bool(resultVal.Truth()) {
+		t.Error("expected Truth() to be false")
+	}
+
+	errAttr, err := resultVal.Attr("error")
+	if err != nil || errAttr == starlark.None {
+		t.Errorf("expected non-empty error attribute, got %v", errAttr)
+	}
+}
+
+// TestDB_TxCommit verifies successful transaction commit and ResultValue return.
 func TestDB_TxCommit(t *testing.T) {
 	t.Parallel()
 
@@ -195,9 +260,12 @@ func TestDB_TxCommit(t *testing.T) {
 		t.Fatalf("tx error: %v", err)
 	}
 
-	affected, _ := res.(starlark.Int).Int64()
-	if affected != 1 {
-		t.Errorf("affected = %d, want 1", affected)
+	resultVal, ok := res.(*customsql.ResultValue)
+	if !ok {
+		t.Fatalf("expected *customsql.ResultValue, got %T", res)
+	}
+	if resultVal.RowsAffected() != 1 {
+		t.Errorf("affected = %d, want 1", resultVal.RowsAffected())
 	}
 }
 
@@ -226,6 +294,37 @@ func TestDB_TxRollbackOnProblem(t *testing.T) {
 
 	if _, isProblem := problem.ExtractProblem(res); !isProblem {
 		t.Fatalf("expected returned problem object, got %T", res)
+	}
+}
+
+// TestDB_TxRollbackOnFailedResult verifies automatic transaction rollback when returning a non-ok ResultValue.
+func TestDB_TxRollbackOnFailedResult(t *testing.T) {
+	t.Parallel()
+
+	db := newTestDB()
+	thread := &starlark.Thread{Name: "test"}
+	fn, _ := db.Attr("tx")
+
+	callback := starlark.NewBuiltin(
+		"test_cb",
+		func(thread *starlark.Thread, builtin *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+			txVal := args[0].(*customsql.TxValue)
+			execFn, _ := txVal.Attr("exec")
+			return execFn.(starlark.Callable).CallInternal(thread, starlark.Tuple{starlark.String("FAIL_QUERY")}, nil)
+		},
+	)
+
+	res, err := fn.(starlark.Callable).CallInternal(thread, starlark.Tuple{callback}, nil)
+	if err != nil {
+		t.Fatalf("tx error: %v", err)
+	}
+
+	resultVal, ok := res.(*customsql.ResultValue)
+	if !ok {
+		t.Fatalf("expected *customsql.ResultValue, got %T", res)
+	}
+	if resultVal.Ok() {
+		t.Fatal("expected failed result, got ok")
 	}
 }
 
