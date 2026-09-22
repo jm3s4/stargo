@@ -1,114 +1,162 @@
 package openapi_test
 
 import (
-	"strings"
 	"testing"
 
 	"go.starlark.net/starlark"
 	"go.starlark.net/starlarkstruct"
 
-	"github.com/ju4n97/stargo/internal/config"
-	customopenapi "github.com/ju4n97/stargo/internal/stdlib/openapi"
+	coreopenapi "github.com/ju4n97/stargo/internal/openapi"
+	stdlibopenapi "github.com/ju4n97/stargo/internal/stdlib/openapi"
 )
 
-// TestOpenAPI_SpecEndpoints verifies that openapi.json() and openapi.yaml() return executable handlers.
-func TestOpenAPI_SpecEndpoints(t *testing.T) {
+// TestOpenAPI_ModuleExports verifies the presence of all constructor methods on the openapi struct.
+func TestOpenAPI_ModuleExports(t *testing.T) {
 	t.Parallel()
 
-	mod := customopenapi.Module(nil, config.OpenAPI{Title: "Test Spec"}, nil)
+	mod := stdlibopenapi.Module()
+	openapiVal, exists := mod["openapi"]
+	if !exists {
+		t.Fatal("expected 'openapi' key in module dictionary")
+	}
+
+	openapiStruct, ok := openapiVal.(*starlarkstruct.Struct)
+	if !ok {
+		t.Fatalf("expected *starlarkstruct.Struct, got %T", openapiVal)
+	}
+
+	expectedMethods := []string{"json", "yaml", "scalar", "swagger", "redoc", "elements", "custom"}
+	for _, method := range expectedMethods {
+		attr, err := openapiStruct.Attr(method)
+		if err != nil || attr == nil {
+			t.Errorf("missing expected method %q on openapi module", method)
+		}
+	}
+}
+
+// TestOpenAPI_SpecConstructors verifies that openapi.json() and openapi.yaml() instantiate SpecHandlers.
+func TestOpenAPI_SpecConstructors(t *testing.T) {
+	t.Parallel()
+
+	mod := stdlibopenapi.Module()
 	openapiStruct := mod["openapi"].(*starlarkstruct.Struct)
 	thread := &starlark.Thread{Name: "test"}
 
-	t.Run("json spec handler", func(t *testing.T) {
-		jsonFn, _ := openapiStruct.Attr("json")
-		handlerVal, err := jsonFn.(starlark.Callable).CallInternal(thread, nil, nil)
+	t.Run("json constructor", func(t *testing.T) {
+		t.Parallel()
+
+		fnVal, _ := openapiStruct.Attr("json")
+		res, err := fnVal.(starlark.Callable).CallInternal(thread, nil, nil)
 		if err != nil {
 			t.Fatalf("openapi.json() error: %v", err)
 		}
 
-		handler, ok := handlerVal.(starlark.Callable)
+		handler, ok := res.(*coreopenapi.SpecHandler)
 		if !ok {
-			t.Fatalf("expected handler callable, got %T", handlerVal)
+			t.Fatalf("expected *openapi.SpecHandler, got %T", res)
 		}
-
-		resVal, err := handler.CallInternal(thread, nil, nil)
-		if err != nil {
-			t.Fatalf("handler execution failed: %v", err)
-		}
-
-		tuple := resVal.(starlark.Tuple)
-		status, _ := tuple[0].(starlark.Int).Int64()
-		if status != 200 {
-			t.Errorf("status = %d, want 200", status)
-		}
-
-		jsonBody := tuple[1].(starlark.String).GoString()
-		if !strings.Contains(jsonBody, `"title": "Test Spec"`) {
-			t.Errorf("expected spec to contain title, got: %s", jsonBody)
+		if handler.Format != coreopenapi.FormatJSON {
+			t.Errorf("Format = %v, want FormatJSON", handler.Format)
 		}
 	})
 
-	t.Run("yaml spec handler", func(t *testing.T) {
-		yamlFn, _ := openapiStruct.Attr("yaml")
-		handlerVal, err := yamlFn.(starlark.Callable).CallInternal(thread, nil, nil)
+	t.Run("yaml constructor", func(t *testing.T) {
+		t.Parallel()
+
+		fnVal, _ := openapiStruct.Attr("yaml")
+		res, err := fnVal.(starlark.Callable).CallInternal(thread, nil, nil)
 		if err != nil {
 			t.Fatalf("openapi.yaml() error: %v", err)
 		}
 
-		handler := handlerVal.(starlark.Callable)
-		resVal, err := handler.CallInternal(thread, nil, nil)
-		if err != nil {
-			t.Fatalf("handler execution failed: %v", err)
+		handler, ok := res.(*coreopenapi.SpecHandler)
+		if !ok {
+			t.Fatalf("expected *openapi.SpecHandler, got %T", res)
 		}
-
-		tuple := resVal.(starlark.Tuple)
-		yamlBody := tuple[1].(starlark.String).GoString()
-		if !strings.Contains(yamlBody, "title: Test Spec") {
-			t.Errorf("expected spec to contain title, got: %s", yamlBody)
+		if handler.Format != coreopenapi.FormatYAML {
+			t.Errorf("Format = %v, want FormatYAML", handler.Format)
 		}
 	})
 }
 
-// TestOpenAPI_UIPortals verifies that scalar, swagger, redoc, and elements render HTML templates.
-func TestOpenAPI_UIPortals(t *testing.T) {
+// TestOpenAPI_UIConstructors verifies parameter unpacking on UI portal constructors.
+func TestOpenAPI_UIConstructors(t *testing.T) {
 	t.Parallel()
 
-	mod := customopenapi.Module(nil, config.OpenAPI{}, nil)
+	mod := stdlibopenapi.Module()
 	openapiStruct := mod["openapi"].(*starlarkstruct.Struct)
 	thread := &starlark.Thread{Name: "test"}
 
 	tests := []struct {
-		attr          string
-		expectedMatch string
+		attr       string
+		wantPortal coreopenapi.PortalType
 	}{
-		{"scalar", `api-reference`},
-		{"swagger", `swagger-ui`},
-		{"redoc", `spec-url`},
-		{"elements", `apiDescriptionUrl`},
+		{"scalar", coreopenapi.PortalScalar},
+		{"swagger", coreopenapi.PortalSwagger},
+		{"redoc", coreopenapi.PortalRedoc},
+		{"elements", coreopenapi.PortalElements},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.attr, func(t *testing.T) {
-			fn, err := openapiStruct.Attr(tc.attr)
-			if err != nil || fn == nil {
-				t.Fatalf("missing attribute %q", tc.attr)
+			t.Parallel()
+
+			fnVal, _ := openapiStruct.Attr(tc.attr)
+			kwargs := []starlark.Tuple{
+				{starlark.String("spec_url"), starlark.String("/v1/spec.json")},
+				{starlark.String("title"), starlark.String("Custom Title")},
 			}
 
-			handlerVal, err := fn.(starlark.Callable).CallInternal(thread, nil, nil)
+			res, err := fnVal.(starlark.Callable).CallInternal(thread, nil, kwargs)
 			if err != nil {
-				t.Fatalf("%s() constructor error: %v", tc.attr, err)
+				t.Fatalf("%s() error: %v", tc.attr, err)
 			}
 
-			resVal, err := handlerVal.(starlark.Callable).CallInternal(thread, nil, nil)
-			if err != nil {
-				t.Fatalf("%s handler error: %v", tc.attr, err)
+			uiHandler, ok := res.(*coreopenapi.UIHandler)
+			if !ok {
+				t.Fatalf("expected *openapi.UIHandler, got %T", res)
 			}
-
-			tuple := resVal.(starlark.Tuple)
-			html := tuple[1].(starlark.String).GoString()
-			if !strings.Contains(html, tc.expectedMatch) {
-				t.Errorf("%s missing match %q in HTML: %s", tc.attr, tc.expectedMatch, html)
+			if uiHandler.Portal != tc.wantPortal {
+				t.Errorf("Portal = %v, want %v", uiHandler.Portal, tc.wantPortal)
+			}
+			if uiHandler.SpecURL != "/v1/spec.json" {
+				t.Errorf("SpecURL = %q, want '/v1/spec.json'", uiHandler.SpecURL)
+			}
+			if uiHandler.Title != "Custom Title" {
+				t.Errorf("Title = %q, want 'Custom Title'", uiHandler.Title)
 			}
 		})
+	}
+}
+
+// TestOpenAPI_CustomConstructor verifies custom HTML template argument unpacking.
+func TestOpenAPI_CustomConstructor(t *testing.T) {
+	t.Parallel()
+
+	mod := stdlibopenapi.Module()
+	openapiStruct := mod["openapi"].(*starlarkstruct.Struct)
+	thread := &starlark.Thread{Name: "test"}
+
+	fnVal, _ := openapiStruct.Attr("custom")
+	kwargs := []starlark.Tuple{
+		{starlark.String("template"), starlark.String("<div>{{ .Title }}</div>")},
+		{starlark.String("spec_url"), starlark.String("/custom.json")},
+		{starlark.String("title"), starlark.String("Internal Portal")},
+	}
+
+	res, err := fnVal.(starlark.Callable).CallInternal(thread, nil, kwargs)
+	if err != nil {
+		t.Fatalf("openapi.custom() error: %v", err)
+	}
+
+	uiHandler, ok := res.(*coreopenapi.UIHandler)
+	if !ok {
+		t.Fatalf("expected *openapi.UIHandler, got %T", res)
+	}
+	if uiHandler.Portal != coreopenapi.PortalCustom {
+		t.Errorf("Portal = %v, want PortalCustom", uiHandler.Portal)
+	}
+	if uiHandler.Template != "<div>{{ .Title }}</div>" {
+		t.Errorf("Template mismatch: %q", uiHandler.Template)
 	}
 }

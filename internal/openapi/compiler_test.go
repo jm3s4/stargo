@@ -8,10 +8,10 @@ import (
 	"github.com/gkampitakis/go-snaps/snaps"
 	"go.starlark.net/starlark"
 
+	"github.com/ju4n97/stargo/internal/app"
 	"github.com/ju4n97/stargo/internal/config"
 	"github.com/ju4n97/stargo/internal/openapi"
 	core "github.com/ju4n97/stargo/internal/schema"
-	"github.com/ju4n97/stargo/internal/stdlib/app"
 	stdlibschema "github.com/ju4n97/stargo/internal/stdlib/schema"
 	"github.com/ju4n97/stargo/internal/stdlib/stream"
 )
@@ -191,6 +191,90 @@ func TestCompiler_JSONAndYAMLEmission(t *testing.T) {
 	yamlStr := string(doc.YAML())
 	if !strings.Contains(yamlStr, "openapi: 3.2.0") || !strings.Contains(yamlStr, "title: Format Test") {
 		t.Errorf("YAML missing expected keys: %s", yamlStr)
+	}
+}
+
+// TestCompiler_AutoCollectNamedComponents verifies that named schemas referenced in outputs,
+// request bodies, and nested models are automatically exported to components.schemas.
+func TestCompiler_AutoCollectNamedComponents(t *testing.T) {
+	t.Parallel()
+
+	// Nested named schema (Category inside Item)
+	categoryModel := &core.ObjectSchema{
+		Name: "Category",
+		Properties: map[string]core.Schema{
+			"id":   &core.IntSchema{},
+			"slug": &core.StringSchema{},
+		},
+		Required: []string{"id", "slug"},
+	}
+
+	// Root named schema referencing child schema
+	itemModel := &core.ObjectSchema{
+		Name: "Item",
+		Properties: map[string]core.Schema{
+			"id":       &core.IntSchema{},
+			"title":    &core.StringSchema{MinLen: new(1)},
+			"in_stock": &core.BoolSchema{},
+			"category": categoryModel,
+		},
+		Required: []string{"id", "title"},
+	}
+
+	endpoints := []*app.Endpoint{
+		{
+			Method: "GET",
+			Path:   "/items/{id}",
+			Output: map[int]starlark.Value{
+				200: &stdlibschema.Value{Schema: itemModel},
+			},
+		},
+	}
+
+	// Compile with nil registry
+	comp := openapi.NewCompiler(config.OpenAPI{Title: "Catalog API"}, nil)
+	doc, err := comp.Compile(endpoints)
+	if err != nil {
+		t.Fatalf("unexpected compile error: %v", err)
+	}
+
+	raw := doc.ToMap()
+	components, ok := raw["components"].(map[string]any)
+	if !ok {
+		t.Fatal("missing components object in document")
+	}
+
+	schemas, ok := components["schemas"].(map[string]any)
+	if !ok {
+		t.Fatal("missing components.schemas map in document")
+	}
+
+	// Verify Item was automatically registered
+	itemSchema, ok := schemas["Item"].(map[string]any)
+	if !ok {
+		t.Fatal("Item schema missing from components.schemas")
+	}
+	if itemSchema["type"] != "object" {
+		t.Errorf("Item type = %v, want object", itemSchema["type"])
+	}
+
+	// Verify nested Category was also automatically registered
+	catSchema, ok := schemas["Category"].(map[string]any)
+	if !ok {
+		t.Fatal("nested Category schema missing from components.schemas")
+	}
+	if catSchema["type"] != "object" {
+		t.Errorf("Category type = %v, want object", catSchema["type"])
+	}
+
+	// Verify path references Item via $ref
+	paths := raw["paths"].(map[string]any)
+	itemPath := paths["/items/{id}"].(map[string]any)["get"].(map[string]any)
+	res200 := itemPath["responses"].(map[string]any)["200"].(map[string]any)
+	schemaRef := res200["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
+
+	if schemaRef["$ref"] != "#/components/schemas/Item" {
+		t.Errorf("expected $ref to Item, got: %v", schemaRef)
 	}
 }
 

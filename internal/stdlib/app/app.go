@@ -1,165 +1,90 @@
+// Package app provides Starlark standard library bindings for @std//app.star,
+// adapting Starlark calls into core application routing primitives.
 package app
 
 import (
 	"errors"
 	"fmt"
 	"path"
-	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"go.starlark.net/starlark"
 	"go.starlark.net/starlarkstruct"
 
+	coreapp "github.com/ju4n97/stargo/internal/app"
 	"github.com/ju4n97/stargo/internal/config"
 	"github.com/ju4n97/stargo/internal/schema"
 	libschema "github.com/ju4n97/stargo/internal/stdlib/schema"
 )
 
-// IngressContract defines validation contracts across HTTP coordinates.
-type IngressContract struct {
-	Path   schema.Schema
-	Query  schema.Schema
-	Header schema.Schema
-	Body   schema.Schema
+// Value wraps a core [coreapp.App] as an attribute-accessible Starlark value.
+type Value struct {
+	app *coreapp.App
 }
 
-// Endpoint represents a compiled HTTP route with schemas, security, and middleware.
-type Endpoint struct {
-	Method      string
-	Path        string
-	Handler     starlark.Callable
-	Input       *IngressContract
-	Output      map[int]starlark.Value
-	Summary     string
-	OperationID string
-	Tag         string
-	Security    []map[string][]string
-	MCPToolName string
-	MCPToolDesc string
-	Middlewares []starlark.Callable
+// Unwrap exposes the underlying core App instance.
+func (v *Value) Unwrap() *coreapp.App {
+	return v.app
 }
 
-// App represents an application root or sub-router. If Config is nil, it acts as a route group.
-type App struct {
-	mu          sync.Mutex
-	Config      *config.Config
-	endpoints   []*Endpoint
-	middlewares []starlark.Callable
-}
-
-// New constructs an App. Passing a Config makes it a root application; nil makes it a sub-router.
-func New(cfg *config.Config) *App {
-	return &App{
-		Config: cfg,
-	}
-}
-
-// Endpoints returns a thread-safe copy of all registered endpoints.
-func (a *App) Endpoints() []*Endpoint {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	out := make([]*Endpoint, len(a.endpoints))
-	copy(out, a.endpoints)
-	return out
-}
-
-// Use appends middleware functions to the app or sub-router.
-func (a *App) Use(mw ...starlark.Callable) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.middlewares = append(a.middlewares, mw...)
-}
-
-// AddEndpoint appends a compiled endpoint to the app.
-func (a *App) AddEndpoint(ep *Endpoint) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.endpoints = append(a.endpoints, ep)
-}
-
-// Mount attaches all endpoints and middlewares from a sub-router under a URL prefix.
-func (a *App) Mount(prefix string, sub *App) {
-	cleanPrefix := path.Clean("/" + strings.Trim(prefix, "/"))
-	for _, ep := range sub.Endpoints() {
-		mountedPath := path.Clean(cleanPrefix + "/" + strings.TrimPrefix(ep.Path, "/"))
-		allMW := append(slices.Clone(a.middlewares), ep.Middlewares...)
-
-		a.AddEndpoint(&Endpoint{
-			Method:      ep.Method,
-			Path:        mountedPath,
-			Handler:     ep.Handler,
-			Input:       ep.Input,
-			Output:      ep.Output,
-			Summary:     ep.Summary,
-			Tag:         ep.Tag,
-			Security:    ep.Security,
-			MCPToolName: ep.MCPToolName,
-			MCPToolDesc: ep.MCPToolDesc,
-			Middlewares: allMW,
-		})
-	}
-}
-
-// String returns the string representation of the app in Starlark.
-func (a *App) String() string {
-	if a.Config != nil {
+// String implements [starlark.Value].
+func (v *Value) String() string {
+	if v.app.Config != nil {
 		return "<app (root)>"
 	}
 	return "<router (group)>"
 }
 
-// Type returns the Starlark type name.
-func (a *App) Type() string {
+// Type implements [starlark.Value].
+func (v *Value) Type() string {
 	return "App"
 }
 
-// Freeze marks the app immutable.
-func (a *App) Freeze() {
-}
+// Freeze implements [starlark.Value].
+func (v *Value) Freeze() {}
 
-// Truth returns True since app objects are truthy.
-func (a *App) Truth() starlark.Bool {
+// Truth implements [starlark.Value].
+func (v *Value) Truth() starlark.Bool {
 	return starlark.True
 }
 
-// Hash returns an error because app objects cannot be hashed.
-func (a *App) Hash() (uint32, error) {
+// Hash implements [starlark.Value].
+func (v *Value) Hash() (uint32, error) {
 	return 0, errors.New("unhashable type: App")
 }
 
-// Attr resolves methods on App. Both root apps and sub-routers share this method table.
-func (a *App) Attr(name string) (starlark.Value, error) {
+// Attr resolves callable methods on App and Router instances.
+func (v *Value) Attr(name string) (starlark.Value, error) {
 	switch name {
 	case "get", "post", "put", "patch", "delete":
-		return newVerbBuiltin(strings.ToUpper(name), a), nil
+		return newVerbBuiltin(strings.ToUpper(name), v.app), nil
 	case "use":
 		return starlark.NewBuiltin(
 			"App.use",
-			func(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+			func(thread *starlark.Thread, builtin *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 				var fn starlark.Callable
-				if err := starlark.UnpackArgs(b.Name(), args, kwargs, "middleware", &fn); err != nil {
+				if err := starlark.UnpackArgs(builtin.Name(), args, kwargs, "middleware", &fn); err != nil {
 					return nil, err
 				}
-				a.Use(fn)
+				v.app.Use(fn)
 				return starlark.None, nil
 			},
 		), nil
 	case "mount":
 		return starlark.NewBuiltin(
 			"App.mount",
-			func(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+			func(thread *starlark.Thread, builtin *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 				var prefix string
 				var subVal starlark.Value
-				if err := starlark.UnpackArgs(b.Name(), args, kwargs, "prefix", &prefix, "router", &subVal); err != nil {
+				if err := starlark.UnpackArgs(builtin.Name(), args, kwargs, "prefix", &prefix, "router", &subVal); err != nil {
 					return nil, err
 				}
-				sub, ok := subVal.(*App)
+				subAppVal, ok := subVal.(*Value)
 				if !ok {
 					return nil, fmt.Errorf("expected router/app instance, got %s", subVal.Type())
 				}
-				a.Mount(prefix, sub)
+				v.app.Mount(prefix, subAppVal.app)
 				return starlark.None, nil
 			},
 		), nil
@@ -168,42 +93,12 @@ func (a *App) Attr(name string) (starlark.Value, error) {
 	}
 }
 
-// AttrNames returns the list of callable attributes on App.
-func (a *App) AttrNames() []string {
-	return []string{"delete", "get", "mount", "patch", "post", "put", "use"}
+// AttrNames returns the supported method names on App.
+func (v *Value) AttrNames() []string {
+	return []string{"get", "post", "put", "patch", "delete", "mount", "use"}
 }
 
-// Find searches evaluated module globals for the single exported root App instance.
-func Find(globals starlark.StringDict) (*App, error) {
-	var rootApp *App
-	var rootName string
-
-	for name, val := range globals {
-		a, ok := val.(*App)
-		if !ok || a.Config == nil {
-			continue
-		}
-
-		if rootApp != nil {
-			return nil, fmt.Errorf(
-				"multiple root apps exported (%q and %q): an entrypoint must export exactly one app.new()",
-				rootName,
-				name,
-			)
-		}
-
-		rootApp = a
-		rootName = name
-	}
-
-	if rootApp == nil {
-		return nil, errors.New("no app exported: an explicit application is required (e.g. 'api = app.new()')")
-	}
-
-	return rootApp, nil
-}
-
-// Module exports @std//app.star providing app.new(...) and router.new().
+// Module exports the Starlark environment for @std//app.star.
 func Module() starlark.StringDict {
 	return starlark.StringDict{
 		"app": starlarkstruct.FromStringDict(starlark.String("app"), starlark.StringDict{
@@ -212,16 +107,21 @@ func Module() starlark.StringDict {
 		"router": starlarkstruct.FromStringDict(starlark.String("router"), starlark.StringDict{
 			"new": starlark.NewBuiltin(
 				"router.new",
-				func(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-					return New(nil), nil
+				func(thread *starlark.Thread, builtin *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+					return &Value{app: coreapp.New(nil)}, nil
 				},
 			),
 		}),
 	}
 }
 
-// builtinAppNew initializes a configured root App instance with 100% config coverage.
-func builtinAppNew(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+// builtinAppNew initializes a configured root App instance with operational boundaries.
+func builtinAppNew(
+	thread *starlark.Thread,
+	builtin *starlark.Builtin,
+	args starlark.Tuple,
+	kwargs []starlark.Tuple,
+) (starlark.Value, error) {
 	cfg := config.Default()
 
 	var title, version, description, host string
@@ -230,7 +130,7 @@ func builtinAppNew(thread *starlark.Thread, b *starlark.Builtin, args starlark.T
 	var readHeaderTimeout, readTimeout, writeTimeout, idleTimeout, shutdownTimeout string
 	var corsDict, telemetryDict, openapiDict, i18nDict, tlsDict *starlark.Dict
 
-	if err := starlark.UnpackArgs(b.Name(), args, kwargs,
+	if err := starlark.UnpackArgs(builtin.Name(), args, kwargs,
 		"title?", &title,
 		"version?", &version,
 		"description?", &description,
@@ -268,70 +168,70 @@ func builtinAppNew(thread *starlark.Thread, b *starlark.Builtin, args starlark.T
 	}
 
 	if readHeaderTimeout != "" {
-		d, err := time.ParseDuration(readHeaderTimeout)
+		durationVal, err := time.ParseDuration(readHeaderTimeout)
 		if err != nil {
 			return nil, fmt.Errorf("app.new: invalid read_header_timeout: %w", err)
 		}
-		cfg.Server.ReadHeaderTimeout = config.Duration(d)
+		cfg.Server.ReadHeaderTimeout = config.Duration(durationVal)
 	}
 	if readTimeout != "" {
-		d, err := time.ParseDuration(readTimeout)
+		durationVal, err := time.ParseDuration(readTimeout)
 		if err != nil {
 			return nil, fmt.Errorf("app.new: invalid read_timeout: %w", err)
 		}
-		cfg.Server.ReadTimeout = config.Duration(d)
+		cfg.Server.ReadTimeout = config.Duration(durationVal)
 	}
 	if writeTimeout != "" {
-		d, err := time.ParseDuration(writeTimeout)
+		durationVal, err := time.ParseDuration(writeTimeout)
 		if err != nil {
 			return nil, fmt.Errorf("app.new: invalid write_timeout: %w", err)
 		}
-		cfg.Server.WriteTimeout = config.Duration(d)
+		cfg.Server.WriteTimeout = config.Duration(durationVal)
 	}
 	if idleTimeout != "" {
-		d, err := time.ParseDuration(idleTimeout)
+		durationVal, err := time.ParseDuration(idleTimeout)
 		if err != nil {
 			return nil, fmt.Errorf("app.new: invalid idle_timeout: %w", err)
 		}
-		cfg.Server.IdleTimeout = config.Duration(d)
+		cfg.Server.IdleTimeout = config.Duration(durationVal)
 	}
 	if shutdownTimeout != "" {
-		d, err := time.ParseDuration(shutdownTimeout)
+		durationVal, err := time.ParseDuration(shutdownTimeout)
 		if err != nil {
 			return nil, fmt.Errorf("app.new: invalid shutdown_timeout: %w", err)
 		}
-		cfg.Server.ShutdownTimeout = config.Duration(d)
+		cfg.Server.ShutdownTimeout = config.Duration(durationVal)
 	}
+
 	if maxBodySizeVal != nil && maxBodySizeVal != starlark.None {
-		switch v := maxBodySizeVal.(type) {
+		switch sizeValue := maxBodySizeVal.(type) {
 		case starlark.String:
-			var bs config.ByteSize
-			if err := bs.UnmarshalText([]byte(v.GoString())); err != nil {
-				return nil, fmt.Errorf("app.new: invalid max_body_size %q: %w", v.GoString(), err)
+			var byteSize config.ByteSize
+			if err := byteSize.UnmarshalText([]byte(sizeValue.GoString())); err != nil {
+				return nil, fmt.Errorf("app.new: invalid max_body_size %q: %w", sizeValue.GoString(), err)
 			}
-			cfg.Server.MaxBodySize = bs
+			cfg.Server.MaxBodySize = byteSize
 		case starlark.Int:
-			i, _ := v.Int64()
-			cfg.Server.MaxBodySize = config.ByteSize(i)
+			intVal, ok := sizeValue.Int64()
+			if !ok {
+				return nil, errors.New("app.new: max_body_size integer overflow")
+			}
+			cfg.Server.MaxBodySize = config.ByteSize(intVal)
 		}
 	}
 
 	if tlsDict != nil {
 		parseTLS(tlsDict, &cfg.Server.TLS)
 	}
-
 	if corsDict != nil {
 		parseCORS(corsDict, &cfg.Server.CORS)
 	}
-
 	if telemetryDict != nil {
 		parseTelemetry(telemetryDict, &cfg.Telemetry)
 	}
-
 	if i18nDict != nil {
 		parseI18n(i18nDict, &cfg.I18n)
 	}
-
 	if openapiDict != nil {
 		parseOpenAPI(openapiDict, &cfg.OpenAPI)
 	}
@@ -340,171 +240,185 @@ func builtinAppNew(thread *starlark.Thread, b *starlark.Builtin, args starlark.T
 		return nil, fmt.Errorf("app.new: invalid configuration: %w", err)
 	}
 
-	return New(cfg), nil
+	return &Value{app: coreapp.New(cfg)}, nil
 }
 
 // parseTLS extracts TLS configuration options from a Starlark dictionary.
-func parseTLS(dict *starlark.Dict, t *config.TLS) {
-	t.Enabled = true
-	for _, item := range dict.Items() {
-		k := item.Index(0).(starlark.String).GoString()
+func parseTLS(dict *starlark.Dict, target *config.TLS) {
+	target.Enabled = true
+	items := dict.Items()
+	for itemIndex := 0; itemIndex < len(items); itemIndex++ {
+		item := items[itemIndex]
+		key := item.Index(0).(starlark.String).GoString()
 		val := item.Index(1)
-		switch k {
+		switch key {
 		case "enabled":
-			if b, ok := val.(starlark.Bool); ok {
-				t.Enabled = bool(b)
+			if boolVal, ok := val.(starlark.Bool); ok {
+				target.Enabled = bool(boolVal)
 			}
 		case "cert_file", "cert":
-			if s, ok := val.(starlark.String); ok {
-				t.CertFile = s.GoString()
+			if strVal, ok := val.(starlark.String); ok {
+				target.CertFile = strVal.GoString()
 			}
 		case "key_file", "key":
-			if s, ok := val.(starlark.String); ok {
-				t.KeyFile = s.GoString()
+			if strVal, ok := val.(starlark.String); ok {
+				target.KeyFile = strVal.GoString()
 			}
 		}
 	}
 }
 
-// parseCORS extracts CORS policies from a Starlark dictionary.
-func parseCORS(dict *starlark.Dict, c *config.CORS) {
-	c.Enabled = true
-	for _, item := range dict.Items() {
-		k := item.Index(0).(starlark.String).GoString()
+// parseCORS extracts Cross-Origin Resource Sharing policies from a Starlark dictionary.
+func parseCORS(dict *starlark.Dict, target *config.CORS) {
+	target.Enabled = true
+	items := dict.Items()
+	for itemIndex := 0; itemIndex < len(items); itemIndex++ {
+		item := items[itemIndex]
+		key := item.Index(0).(starlark.String).GoString()
 		val := item.Index(1)
-		switch k {
+		switch key {
 		case "enabled":
-			if b, ok := val.(starlark.Bool); ok {
-				c.Enabled = bool(b)
+			if boolVal, ok := val.(starlark.Bool); ok {
+				target.Enabled = bool(boolVal)
 			}
 		case "origins", "allowed_origins":
-			c.AllowedOrigins = toStringSlice(val)
+			target.AllowedOrigins = toStringSlice(val)
 		case "methods", "allowed_methods":
-			c.AllowedMethods = toStringSlice(val)
+			target.AllowedMethods = toStringSlice(val)
 		case "headers", "allowed_headers":
-			c.AllowedHeaders = toStringSlice(val)
+			target.AllowedHeaders = toStringSlice(val)
 		case "exposed_headers":
-			c.ExposedHeaders = toStringSlice(val)
+			target.ExposedHeaders = toStringSlice(val)
 		case "credentials", "allow_credentials":
-			if b, ok := val.(starlark.Bool); ok {
-				c.AllowCredentials = bool(b)
+			if boolVal, ok := val.(starlark.Bool); ok {
+				target.AllowCredentials = bool(boolVal)
 			}
 		case "max_age":
-			if s, ok := val.(starlark.String); ok {
-				var d config.Duration
-				if err := d.UnmarshalText([]byte(s.GoString())); err == nil {
-					c.MaxAge = d
+			if strVal, ok := val.(starlark.String); ok {
+				var durationVal config.Duration
+				if err := durationVal.UnmarshalText([]byte(strVal.GoString())); err == nil {
+					target.MaxAge = durationVal
 				}
 			}
 		}
 	}
 }
 
-// parseTelemetry extracts logging and OpenTelemetry exporter configurations.
-func parseTelemetry(dict *starlark.Dict, t *config.Telemetry) {
-	for _, item := range dict.Items() {
-		k := item.Index(0).(starlark.String).GoString()
+// parseTelemetry extracts structured logging and OpenTelemetry exporter parameters.
+func parseTelemetry(dict *starlark.Dict, target *config.Telemetry) {
+	items := dict.Items()
+	for itemIndex := range items {
+		item := items[itemIndex]
+		key := item.Index(0).(starlark.String).GoString()
 		val := item.Index(1)
-		switch k {
+		switch key {
 		case "service_name":
-			if s, ok := val.(starlark.String); ok {
-				t.ServiceName = s.GoString()
+			if strVal, ok := val.(starlark.String); ok {
+				target.ServiceName = strVal.GoString()
 			}
 		case "environment":
-			if s, ok := val.(starlark.String); ok {
-				t.Environment = s.GoString()
+			if strVal, ok := val.(starlark.String); ok {
+				target.Environment = strVal.GoString()
 			}
 		case "log_level":
-			if s, ok := val.(starlark.String); ok {
-				t.LogLevel = s.GoString()
+			if strVal, ok := val.(starlark.String); ok {
+				target.LogLevel = strVal.GoString()
 			}
 		case "log_format":
-			if s, ok := val.(starlark.String); ok {
-				t.LogFormat = s.GoString()
+			if strVal, ok := val.(starlark.String); ok {
+				target.LogFormat = strVal.GoString()
 			}
 		case "otlp_endpoint":
-			if s, ok := val.(starlark.String); ok {
-				t.OTLPEndpoint = s.GoString()
+			if strVal, ok := val.(starlark.String); ok {
+				target.OTLPEndpoint = strVal.GoString()
 			}
 		case "otlp_protocol":
-			if s, ok := val.(starlark.String); ok {
-				t.OTLPProtocol = s.GoString()
+			if strVal, ok := val.(starlark.String); ok {
+				target.OTLPProtocol = strVal.GoString()
 			}
 		case "otlp_sample_rate":
-			if f, ok := starlark.AsFloat(val); ok {
-				t.OTLPSampleRate = f
+			if floatVal, ok := starlark.AsFloat(val); ok {
+				target.OTLPSampleRate = floatVal
 			}
 		case "redact":
-			t.Redact.Fields = toStringSlice(val)
+			target.Redact.Fields = toStringSlice(val)
 		}
 	}
 }
 
-// parseI18n extracts locale and directory options from a Starlark dictionary.
-func parseI18n(dict *starlark.Dict, i *config.I18n) {
-	for _, item := range dict.Items() {
-		k := item.Index(0).(starlark.String).GoString()
+// parseI18n extracts translation catalogs and locale preferences.
+func parseI18n(dict *starlark.Dict, target *config.I18n) {
+	items := dict.Items()
+	for itemIndex := range items {
+		item := items[itemIndex]
+		key := item.Index(0).(starlark.String).GoString()
 		val := item.Index(1)
-		switch k {
+		switch key {
 		case "default_locale":
-			if s, ok := val.(starlark.String); ok {
-				i.DefaultLocale = s.GoString()
+			if strVal, ok := val.(starlark.String); ok {
+				target.DefaultLocale = strVal.GoString()
 			}
 		case "locales_dir":
-			if s, ok := val.(starlark.String); ok {
-				i.LocalesDir = s.GoString()
+			if strVal, ok := val.(starlark.String); ok {
+				target.LocalesDir = strVal.GoString()
 			}
 		}
 	}
 }
 
 // parseOpenAPI extracts specification metadata and security schemes.
-func parseOpenAPI(dict *starlark.Dict, o *config.OpenAPI) {
-	for _, item := range dict.Items() {
-		k := item.Index(0).(starlark.String).GoString()
+func parseOpenAPI(dict *starlark.Dict, target *config.OpenAPI) {
+	items := dict.Items()
+	for itemIndex := 0; itemIndex < len(items); itemIndex++ {
+		item := items[itemIndex]
+		key := item.Index(0).(starlark.String).GoString()
 		val := item.Index(1)
-		switch k {
+		switch key {
 		case "title":
-			if s, ok := val.(starlark.String); ok {
-				o.Title = s.GoString()
+			if strVal, ok := val.(starlark.String); ok {
+				target.Title = strVal.GoString()
 			}
 		case "version":
-			if s, ok := val.(starlark.String); ok {
-				o.Version = s.GoString()
+			if strVal, ok := val.(starlark.String); ok {
+				target.Version = strVal.GoString()
 			}
 		case "description":
-			if s, ok := val.(starlark.String); ok {
-				o.Description = s.GoString()
+			if strVal, ok := val.(starlark.String); ok {
+				target.Description = strVal.GoString()
 			}
 		case "terms_of_service":
-			if s, ok := val.(starlark.String); ok {
-				o.TermsOfService = s.GoString()
+			if strVal, ok := val.(starlark.String); ok {
+				target.TermsOfService = strVal.GoString()
 			}
 		case "contact":
-			if cd, ok := val.(*starlark.Dict); ok {
-				for _, ci := range cd.Items() {
-					ck := ci.Index(0).(starlark.String).GoString()
-					cv := ci.Index(1).(starlark.String).GoString()
-					switch ck {
+			if contactDict, ok := val.(*starlark.Dict); ok {
+				contactItems := contactDict.Items()
+				for contactIndex := 0; contactIndex < len(contactItems); contactIndex++ {
+					cItem := contactItems[contactIndex]
+					contactKey := cItem.Index(0).(starlark.String).GoString()
+					contactVal := cItem.Index(1).(starlark.String).GoString()
+					switch contactKey {
 					case "name":
-						o.Contact.Name = cv
+						target.Contact.Name = contactVal
 					case "email":
-						o.Contact.Email = cv
+						target.Contact.Email = contactVal
 					case "url":
-						o.Contact.URL = cv
+						target.Contact.URL = contactVal
 					}
 				}
 			}
 		case "license":
-			if ld, ok := val.(*starlark.Dict); ok {
-				for _, li := range ld.Items() {
-					lk := li.Index(0).(starlark.String).GoString()
-					lv := li.Index(1).(starlark.String).GoString()
-					switch lk {
+			if licenseDict, ok := val.(*starlark.Dict); ok {
+				licenseItems := licenseDict.Items()
+				for licenseIndex := 0; licenseIndex < len(licenseItems); licenseIndex++ {
+					lItem := licenseItems[licenseIndex]
+					licenseKey := lItem.Index(0).(starlark.String).GoString()
+					licenseVal := lItem.Index(1).(starlark.String).GoString()
+					switch licenseKey {
 					case "name":
-						o.License.Name = lv
+						target.License.Name = licenseVal
 					case "url":
-						o.License.URL = lv
+						target.License.URL = licenseVal
 					}
 				}
 			}
@@ -512,48 +426,54 @@ func parseOpenAPI(dict *starlark.Dict, o *config.OpenAPI) {
 			if seq, ok := val.(starlark.Sequence); ok {
 				iter := seq.Iterate()
 				defer iter.Done()
-				var sVal starlark.Value
-				for iter.Next(&sVal) {
-					if sd, ok := sVal.(*starlark.Dict); ok {
+				var serverVal starlark.Value
+				for iter.Next(&serverVal) {
+					if serverDict, ok := serverVal.(*starlark.Dict); ok {
 						var srv config.OpenAPIServer
-						for _, item := range sd.Items() {
-							sk := item.Index(0).(starlark.String).GoString()
-							sv := item.Index(1).(starlark.String).GoString()
-							switch sk {
+						serverItems := serverDict.Items()
+						for serverIndex := range serverItems {
+							sItem := serverItems[serverIndex]
+							sKey := sItem.Index(0).(starlark.String).GoString()
+							sVal := sItem.Index(1).(starlark.String).GoString()
+							switch sKey {
 							case "url":
-								srv.URL = sv
+								srv.URL = sVal
 							case "description":
-								srv.Description = sv
+								srv.Description = sVal
 							}
 						}
-						o.Servers = append(o.Servers, srv)
+						target.Servers = append(target.Servers, srv)
 					}
 				}
 			}
 		case "security_schemes":
-			if ssd, ok := val.(*starlark.Dict); ok {
-				if o.SecuritySchemes == nil {
-					o.SecuritySchemes = make(map[string]config.OpenAPISecurityScheme)
+			if securityDict, ok := val.(*starlark.Dict); ok {
+				if target.SecuritySchemes == nil {
+					target.SecuritySchemes = make(map[string]config.OpenAPISecurityScheme)
 				}
-				for _, item := range ssd.Items() {
-					schemeName := item.Index(0).(starlark.String).GoString()
-					if sd, ok := item.Index(1).(*starlark.Dict); ok {
+				secItems := securityDict.Items()
+				for secIndex := range secItems {
+					schemeItem := secItems[secIndex]
+					schemeName := schemeItem.Index(0).(starlark.String).GoString()
+					if schemeDict, ok := schemeItem.Index(1).(*starlark.Dict); ok {
 						var scheme config.OpenAPISecurityScheme
-						for _, sItem := range sd.Items() {
-							k := sItem.Index(0).(starlark.String).GoString()
-							v := sItem.Index(1).(starlark.String).GoString()
-							switch k {
+						subItems := schemeDict.Items()
+						for subIndex := range subItems {
+							subItem := subItems[subIndex]
+							subKey := subItem.Index(0).(starlark.String).GoString()
+							subVal := subItem.Index(1).(starlark.String).GoString()
+							switch subKey {
 							case "type":
-								scheme.Type = v
+								scheme.Type = subVal
 							case "scheme":
-								scheme.Scheme = v
+								scheme.Scheme = subVal
 							case "bearer_format":
-								scheme.BearerFormat = v
+								scheme.BearerFormat = subVal
 							case "description":
-								scheme.Description = v
+								scheme.Description = subVal
 							}
 						}
-						o.SecuritySchemes[schemeName] = scheme
+						target.SecuritySchemes[schemeName] = scheme
 					}
 				}
 			}
@@ -572,24 +492,24 @@ func toStringSlice(val starlark.Value) []string {
 	defer iter.Done()
 	var item starlark.Value
 	for iter.Next(&item) {
-		if s, ok := item.(starlark.String); ok {
-			out = append(out, s.GoString())
+		if strVal, ok := item.(starlark.String); ok {
+			out = append(out, strVal.GoString())
 		}
 	}
 	return out
 }
 
 // newVerbBuiltin constructs an HTTP route registration method for an App.
-func newVerbBuiltin(method string, target *App) *starlark.Builtin {
+func newVerbBuiltin(method string, target *coreapp.App) *starlark.Builtin {
 	return starlark.NewBuiltin(
 		"App."+strings.ToLower(method),
-		func(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+		func(thread *starlark.Thread, builtin *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 			var rawPath string
 			var handler starlark.Callable
 			var inputVal, outputVal, securityVal, mcpVal starlark.Value
 			var summary, opID, tag string
 
-			if err := starlark.UnpackArgs(b.Name(), args, kwargs,
+			if err := starlark.UnpackArgs(builtin.Name(), args, kwargs,
 				"path", &rawPath,
 				"handler", &handler,
 				"input?", &inputVal,
@@ -608,7 +528,7 @@ func newVerbBuiltin(method string, target *App) *starlark.Builtin {
 			}
 
 			if !strings.HasPrefix(rawPath, "/") {
-				return nil, fmt.Errorf("%s: path must start with '/'", b.Name())
+				return nil, fmt.Errorf("%s: path must start with '/'", builtin.Name())
 			}
 
 			cleanPath := path.Clean(rawPath)
@@ -636,7 +556,7 @@ func newVerbBuiltin(method string, target *App) *starlark.Builtin {
 
 			securityRules := parseSecurity(securityVal)
 
-			target.AddEndpoint(&Endpoint{
+			target.AddEndpoint(&coreapp.Endpoint{
 				Method:      method,
 				Path:        cleanPath,
 				Handler:     handler,
@@ -647,7 +567,6 @@ func newVerbBuiltin(method string, target *App) *starlark.Builtin {
 				Security:    securityRules,
 				MCPToolName: mcpName,
 				MCPToolDesc: mcpDesc,
-				Middlewares: target.middlewares,
 			})
 
 			return starlark.None, nil
@@ -656,7 +575,7 @@ func newVerbBuiltin(method string, target *App) *starlark.Builtin {
 }
 
 // parseInputContract extracts schema definitions for path, query, header, and body parameters.
-func parseInputContract(val starlark.Value) (*IngressContract, error) {
+func parseInputContract(val starlark.Value) (*coreapp.IngressContract, error) {
 	if val == nil || val == starlark.None {
 		return nil, nil
 	}
@@ -666,25 +585,27 @@ func parseInputContract(val starlark.Value) (*IngressContract, error) {
 		return nil, errors.New("must be a dictionary")
 	}
 
-	contract := &IngressContract{}
-	for _, item := range dict.Items() {
+	contract := &coreapp.IngressContract{}
+	items := dict.Items()
+	for itemIndex := range items {
+		item := items[itemIndex]
 		coord := item.Index(0).(starlark.String).GoString()
 		schemaVal := item.Index(1)
 
-		s, err := extractCoordinateSchema(schemaVal)
+		coordSchema, err := extractCoordinateSchema(schemaVal)
 		if err != nil {
 			return nil, fmt.Errorf("coordinate %q: %w", coord, err)
 		}
 
 		switch coord {
 		case "path":
-			contract.Path = s
+			contract.Path = coordSchema
 		case "query":
-			contract.Query = s
+			contract.Query = coordSchema
 		case "header":
-			contract.Header = s
+			contract.Header = coordSchema
 		case "body":
-			contract.Body = s
+			contract.Body = coordSchema
 		default:
 			return nil, fmt.Errorf("invalid coordinate %q (must be path, query, header, or body)", coord)
 		}
@@ -700,8 +621,10 @@ func extractCoordinateSchema(val starlark.Value) (schema.Schema, error) {
 
 	if dict, ok := val.(*starlark.Dict); ok {
 		props := make(map[string]schema.Schema, dict.Len())
-		for _, item := range dict.Items() {
-			k, ok := item.Index(0).(starlark.String)
+		items := dict.Items()
+		for itemIndex := range items {
+			item := items[itemIndex]
+			propKey, ok := item.Index(0).(starlark.String)
 			if !ok {
 				return nil, errors.New("key must be string")
 			}
@@ -709,7 +632,7 @@ func extractCoordinateSchema(val starlark.Value) (schema.Schema, error) {
 			if err != nil {
 				return nil, err
 			}
-			props[k.GoString()] = childSchema
+			props[propKey.GoString()] = childSchema
 		}
 		return &schema.ObjectSchema{Properties: props}, nil
 	}
@@ -728,14 +651,19 @@ func parseOutputContract(val starlark.Value) (map[int]starlark.Value, error) {
 		return nil, errors.New("must be a dictionary")
 	}
 
-	out := make(map[int]starlark.Value, dict.Len())
-	for _, item := range dict.Items() {
+	items := dict.Items()
+	out := make(map[int]starlark.Value, len(items))
+	for itemIndex := range items {
+		item := items[itemIndex]
 		statusVal, ok := item.Index(0).(starlark.Int)
 		if !ok {
 			return nil, errors.New("output status code must be integer")
 		}
-		status, _ := statusVal.Int64()
-		out[int(status)] = item.Index(1)
+		statusInt, ok := statusVal.Int64()
+		if !ok {
+			return nil, errors.New("status code integer overflow")
+		}
+		out[int(statusInt)] = item.Index(1)
 	}
 	return out, nil
 }
@@ -757,8 +685,10 @@ func parseSecurity(val starlark.Value) []map[string][]string {
 	var item starlark.Value
 	for iter.Next(&item) {
 		if dict, ok := item.(*starlark.Dict); ok {
-			rule := make(map[string][]string, dict.Len())
-			for _, entry := range dict.Items() {
+			items := dict.Items()
+			rule := make(map[string][]string, len(items))
+			for itemIndex := range items {
+				entry := items[itemIndex]
 				name := entry.Index(0).(starlark.String).GoString()
 				var scopes []string
 				if scSeq, ok := entry.Index(1).(starlark.Sequence); ok {

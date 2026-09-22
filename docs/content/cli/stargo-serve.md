@@ -18,6 +18,7 @@ serve
 [--log-format]=[value]
 [--log-level]=[value]
 [--port|-p]=[value]
+[--project-root|-r|--root]=[value]
 [--verbose|-v]
 ```
 
@@ -38,5 +39,7 @@ serve [GLOBAL OPTIONS] [command [COMMAND OPTIONS]] [ARGUMENTS...]
 **--log-level**="": Log level (debug, info, warn, error)
 
 **--port, -p**="": Port to bind the listener (default: 0)
+
+**--project-root, -r, --root**="": Root directory for workspace imports (defaults to manifest directory)
 
 **--verbose, -v**: Enable debug logging (shorthand for --log-level=debug)

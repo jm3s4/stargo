@@ -6,128 +6,59 @@ import (
 	"github.com/ju4n97/stargo/internal/runtime"
 )
 
-// TestResolver_UniversalGrammar verifies strict resolution across all 5 domain prefixes.
-func TestResolver_UniversalGrammar(t *testing.T) {
+// TestResolver_HappyPaths verifies canonical resolution across all module categories.
+func TestResolver_HappyPaths(t *testing.T) {
 	t.Parallel()
 
-	r := runtime.NewResolver("/workspace/app")
+	r := runtime.NewResolver("/app")
 
 	tests := []struct {
 		name          string
 		importPath    string
-		currentFile   string
+		callerPath    string
 		wantCategory  runtime.ModuleCategory
-		wantName      string
 		wantPath      string
 		wantCanonical string
-		wantErr       bool
 	}{
-		// Standard library (@std//<name>.star)
 		{
-			name:          "std_valid",
-			importPath:    "@std//route.star",
+			name:          "standard library",
+			importPath:    "@std//sql.star",
+			callerPath:    "main.star",
 			wantCategory:  runtime.CategoryStd,
-			wantName:      "route",
-			wantPath:      "route.star",
-			wantCanonical: "@std//route.star",
+			wantPath:      "sql.star",
+			wantCanonical: "@std//sql.star",
 		},
 		{
-			name:       "std_missing_star_extension",
-			importPath: "@std//route",
-			wantErr:    true,
-		},
-		{
-			name:       "std_nested_forbidden",
-			importPath: "@std//foo/bar.star",
-			wantErr:    true,
-		},
-
-		// Native Go modules (@native//<name>)
-		{
-			name:          "native_valid",
-			importPath:    "@native//stripe",
+			name:          "native module",
+			importPath:    "@native//crypto",
+			callerPath:    "main.star",
 			wantCategory:  runtime.CategoryNative,
-			wantName:      "stripe",
-			wantPath:      "stripe",
-			wantCanonical: "@native//stripe",
+			wantPath:      "crypto",
+			wantCanonical: "@native//crypto",
 		},
 		{
-			name:       "native_with_star_rejected",
-			importPath: "@native//stripe.star",
-			wantErr:    true,
-		},
-
-		// Root relative (//<path>.star)
-		{
-			name:          "project_root_valid",
-			importPath:    "//routes/users.star",
+			name:          "root-relative module",
+			importPath:    "//connections.star",
+			callerPath:    "routes/citas.star",
 			wantCategory:  runtime.CategoryRootRelative,
-			wantPath:      "routes/users.star",
-			wantCanonical: "//routes/users.star",
+			wantPath:      "connections.star",
+			wantCanonical: "//connections.star",
 		},
 		{
-			name:       "project_missing_star_rejected",
-			importPath: "//routes/users",
-			wantErr:    true,
-		},
-		{
-			name:       "project_escape_rejected",
-			importPath: "//../secret.star",
-			wantErr:    true,
-		},
-
-		// Relative (./ and ../)
-		{
-			name:          "relative_valid",
-			importPath:    "./helper.star",
-			currentFile:   "routes/auth.star",
+			name:          "sibling relative import",
+			importPath:    "./citas.star",
+			callerPath:    "routes/main.star",
 			wantCategory:  runtime.CategoryRelative,
-			wantPath:      "routes/helper.star",
-			wantCanonical: "routes/helper.star",
+			wantPath:      "routes/citas.star",
+			wantCanonical: "//routes/citas.star",
 		},
 		{
-			name:        "relative_without_caller_rejected",
-			importPath:  "./helper.star",
-			currentFile: "",
-			wantErr:     true,
-		},
-
-		// External package (@<pkg>//<file>.star)
-		{
-			name:          "package_entrypoint_valid",
-			importPath:    "@dice//mod.star",
-			wantCategory:  runtime.CategoryPackage,
-			wantName:      "dice",
-			wantPath:      "mod.star",
-			wantCanonical: "@dice//mod.star",
-		},
-		{
-			name:          "package_public_submodule_valid",
-			importPath:    "@auth//jwt.star",
-			wantCategory:  runtime.CategoryPackage,
-			wantName:      "auth",
-			wantPath:      "jwt.star",
-			wantCanonical: "@auth//jwt.star",
-		},
-		{
-			name:       "package_internal_directory_blocked",
-			importPath: "@dice//internal/generator.star",
-			wantErr:    true,
-		},
-		{
-			name:       "package_underscore_file_blocked",
-			importPath: "@dice//_hidden.star",
-			wantErr:    true,
-		},
-		{
-			name:       "package_shorthand_without_double_slash_rejected",
-			importPath: "@dice",
-			wantErr:    true,
-		},
-		{
-			name:       "bare_import_rejected",
-			importPath: "random.star",
-			wantErr:    true,
+			name:          "parent relative import",
+			importPath:    "../connections.star",
+			callerPath:    "routes/citas.star",
+			wantCategory:  runtime.CategoryRelative,
+			wantPath:      "connections.star",
+			wantCanonical: "//connections.star",
 		},
 	}
 
@@ -135,30 +66,73 @@ func TestResolver_UniversalGrammar(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := r.Resolve(tc.importPath, tc.currentFile)
-			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("Resolve(%q) expected error, got nil", tc.importPath)
-				}
-				return
-			}
-
+			mod, err := r.Resolve(tc.importPath, tc.callerPath)
 			if err != nil {
-				t.Fatalf("Resolve(%q) unexpected error: %v", tc.importPath, err)
+				t.Fatalf("unexpected Resolve() error: %v", err)
 			}
 
-			if got.Category != tc.wantCategory {
-				t.Errorf("Category = %v, want %v", got.Category, tc.wantCategory)
+			if mod.Category != tc.wantCategory {
+				t.Errorf("Category = %v, want %v", mod.Category, tc.wantCategory)
 			}
-			if got.Name != tc.wantName {
-				t.Errorf("Name = %q, want %q", got.Name, tc.wantName)
+			if mod.Path != tc.wantPath {
+				t.Errorf("Path = %q, want %q", mod.Path, tc.wantPath)
 			}
-			if got.Path != tc.wantPath {
-				t.Errorf("Path = %q, want %q", got.Path, tc.wantPath)
-			}
-			if got.Canonical != tc.wantCanonical {
-				t.Errorf("Canonical = %q, want %q", got.Canonical, tc.wantCanonical)
+			if mod.Canonical != tc.wantCanonical {
+				t.Errorf("Canonical = %q, want %q", mod.Canonical, tc.wantCanonical)
 			}
 		})
+	}
+}
+
+// TestResolver_EdgeCases verifies error conditions and directory escape protections.
+func TestResolver_EdgeCases(t *testing.T) {
+	t.Parallel()
+
+	r := runtime.NewResolver("/app")
+
+	tests := []struct {
+		name       string
+		importPath string
+		callerPath string
+	}{
+		{"empty import path", "", "main.star"},
+		{"escapes workspace via root", "//../secret.star", "main.star"},
+		{"escapes workspace via relative", "../../secret.star", "routes/citas.star"},
+		{"relative import without caller", "./citas.star", ""},
+		{"missing star extension on std", "@std//sql", "main.star"},
+		{"missing star extension on root", "//connections", "main.star"},
+		{"native module with star extension", "@native//crypto.star", "main.star"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := r.Resolve(tc.importPath, tc.callerPath)
+			if err == nil {
+				t.Errorf("expected error for %s, got nil", tc.name)
+			}
+		})
+	}
+}
+
+// TestResolver_CanonicalEquivalence verifies that relative and root imports share the same cache key.
+func TestResolver_CanonicalEquivalence(t *testing.T) {
+	t.Parallel()
+
+	r := runtime.NewResolver("/app")
+
+	relMod, err := r.Resolve("../connections.star", "routes/citas.star")
+	if err != nil {
+		t.Fatalf("Resolve(../connections.star) error: %v", err)
+	}
+
+	rootMod, err := r.Resolve("//connections.star", "routes/agenda.star")
+	if err != nil {
+		t.Fatalf("Resolve(//connections.star) error: %v", err)
+	}
+
+	if relMod.Canonical != rootMod.Canonical {
+		t.Errorf("expected matching canonical keys: %q != %q", relMod.Canonical, rootMod.Canonical)
 	}
 }

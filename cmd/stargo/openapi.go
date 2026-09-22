@@ -8,10 +8,10 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	internalopenapi "github.com/ju4n97/stargo/internal/openapi"
+	"github.com/ju4n97/stargo/internal/app"
+	"github.com/ju4n97/stargo/internal/openapi"
 	"github.com/ju4n97/stargo/internal/runtime"
 	"github.com/ju4n97/stargo/internal/stdlib"
-	"github.com/ju4n97/stargo/internal/stdlib/app"
 )
 
 // newOpenAPICommand exports the OpenAPI 3.2 specification in JSON or YAML.
@@ -40,15 +40,13 @@ func newOpenAPICommand() *cli.Command {
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			target := resolveTarget(cmd)
-
-			engine := runtime.NewEngine(runtime.WithProjectRoot("."))
-			stdlib.Register(engine)
-
-			entrypoint := target
-			if !strings.HasPrefix(entrypoint, "//") && !strings.HasPrefix(entrypoint, "@") {
-				entrypoint = "//" + strings.TrimPrefix(entrypoint, "./")
+			entrypoint, projectRoot, err := resolveTargetAndRoot(cmd)
+			if err != nil {
+				return err
 			}
+
+			engine := runtime.NewEngine(runtime.WithProjectRoot(projectRoot))
+			stdlib.Register(engine)
 
 			globals, err := engine.Load(entrypoint)
 			if err != nil {
@@ -60,7 +58,7 @@ func newOpenAPICommand() *cli.Command {
 				return fmt.Errorf("%s: %w", entrypoint, err)
 			}
 
-			compiler := internalopenapi.NewCompiler(appInstance.Config.OpenAPI, nil)
+			compiler := openapi.NewCompiler(appInstance.Config.OpenAPI, nil)
 			doc, err := compiler.Compile(appInstance.Endpoints())
 			if err != nil {
 				return fmt.Errorf("compile openapi: %w", err)

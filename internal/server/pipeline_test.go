@@ -9,14 +9,16 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"go.starlark.net/starlark"
 
+	"github.com/ju4n97/stargo/internal/app"
 	"github.com/ju4n97/stargo/internal/i18n"
 	"github.com/ju4n97/stargo/internal/runtime"
-	core "github.com/ju4n97/stargo/internal/schema"
+	"github.com/ju4n97/stargo/internal/schema"
 	"github.com/ju4n97/stargo/internal/server"
-	"github.com/ju4n97/stargo/internal/stdlib/app"
+	libapp "github.com/ju4n97/stargo/internal/stdlib/app"
 	"github.com/ju4n97/stargo/internal/stdlib/problem"
-	stdlibschema "github.com/ju4n97/stargo/internal/stdlib/schema"
+	libschema "github.com/ju4n97/stargo/internal/stdlib/schema"
 )
 
 // TestPipeline_HappyPathAndEgressMasking verifies ingress flow, handler execution, and output schema masking.
@@ -57,8 +59,8 @@ api.post(
 			clean := strings.TrimPrefix(path, "/")
 			return []byte(scripts[clean]), nil
 		}),
-		runtime.WithStdModule("app", app.Module()),
-		runtime.WithStdModule("schema", stdlibschema.Module()),
+		runtime.WithStdModule("app", libapp.Module()),
+		runtime.WithStdModule("schema", libschema.Module()),
 	)
 
 	globals, err := engine.Load("//main.star")
@@ -122,14 +124,63 @@ func TestPipeline_PayloadTooLarge(t *testing.T) {
 	}
 }
 
+// TestPipeline_RawBytesBypassesDoubleEncoding verifies that raw JSON bytes are not escaped or quoted.
+func TestPipeline_RawBytesBypassesDoubleEncoding(t *testing.T) {
+	t.Parallel()
+
+	engine := runtime.NewEngine()
+	pipeline := server.NewPipeline(engine, nil, 10*1024*1024)
+
+	rawJSON := `{"openapi":"3.2.0","info":{"title":"Quiron API"},"paths":{}}`
+
+	handler := starlark.NewBuiltin(
+		"spec_handler",
+		func(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+			headers := starlark.NewDict(1)
+			_ = headers.SetKey(starlark.String("content-type"), starlark.String("application/json"))
+			return starlark.Tuple{
+				starlark.MakeInt(http.StatusOK),
+				starlark.Bytes(rawJSON),
+				headers,
+			}, nil
+		},
+	)
+
+	ep := &app.Endpoint{
+		Method:  "GET",
+		Path:    "/openapi.json",
+		Handler: handler,
+	}
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/openapi.json", nil)
+
+	pipeline.ServeEndpoint(rec, req, ep, nil)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+
+	// Verify that the body is valid JSON and not a quoted JSON string
+	var parsed map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &parsed); err != nil {
+		t.Fatalf("response body was not valid JSON object: %v (raw: %s)", err, rec.Body.String())
+	}
+
+	info := parsed["info"].(map[string]any)
+	if info["title"] != "Quiron API" {
+		t.Errorf("title = %v, want 'Quiron API'", info["title"])
+	}
+}
+
 // TestPipeline_ValidationFailure verifies schema constraint enforcement returning localized HTTP 422 Problem Details.
 func TestPipeline_ValidationFailure(t *testing.T) {
 	t.Parallel()
 
 	minVal := int64(18)
-	userSchema := &core.ObjectSchema{
-		Properties: map[string]core.Schema{
-			"age": &core.IntSchema{Min: &minVal},
+	userSchema := &schema.ObjectSchema{
+		Properties: map[string]schema.Schema{
+			"age": &schema.IntSchema{Min: &minVal},
 		},
 		Required: []string{"age"},
 	}
@@ -195,7 +246,7 @@ api.get("/items/{id}", handler = not_found_handler)
 			clean := strings.TrimPrefix(path, "/")
 			return []byte(scripts[clean]), nil
 		}),
-		runtime.WithStdModule("app", app.Module()),
+		runtime.WithStdModule("app", libapp.Module()),
 		runtime.WithStdModule("problem", problem.Module()),
 	)
 
@@ -251,8 +302,8 @@ api.get("/items/{id}", input = {"path": {"id": s.int(min = 1)}}, handler = get_i
 			clean := strings.TrimPrefix(path, "/")
 			return []byte(scripts[clean]), nil
 		}),
-		runtime.WithStdModule("app", app.Module()),
-		runtime.WithStdModule("schema", stdlibschema.Module()),
+		runtime.WithStdModule("app", libapp.Module()),
+		runtime.WithStdModule("schema", libschema.Module()),
 	)
 
 	globals, err := engine.Load("//main.star")

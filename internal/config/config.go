@@ -1,130 +1,121 @@
-// Package config loads, parses, and validates StarAPI configuration.
+// Package config provides operational configuration boundaries for server socket timeouts,
+// telemetry exporters, and OpenAPI specification metadata.
 package config
 
 import (
 	"time"
 )
 
-// Config represents the root operational configuration of a StarAPI node.
+// Config represents the root operational configuration of a stargo application.
 type Config struct {
-	Server       Server                `toml:"server"`
-	Telemetry    Telemetry             `toml:"telemetry"`
-	OpenAPI      OpenAPI               `toml:"openapi"`
-	I18n         I18n                  `toml:"i18n"`
-	MCP          MCP                   `toml:"mcp"`
-	Dependencies map[string]Dependency `toml:"dependencies"`
+	Server    Server
+	Telemetry Telemetry
+	OpenAPI   OpenAPI
+	I18n      I18n
+	MCP       MCP
 }
 
-// Server configures the HTTP server.
+// Server configures HTTP boundaries, network socket timeouts, and TLS options.
 type Server struct {
-	Host              string   `toml:"host"`
-	Port              int      `toml:"port"`
-	ReadHeaderTimeout Duration `toml:"read_header_timeout"`
-	ReadTimeout       Duration `toml:"read_timeout"`
-	WriteTimeout      Duration `toml:"write_timeout"`
-	IdleTimeout       Duration `toml:"idle_timeout"`
-	ShutdownTimeout   Duration `toml:"shutdown_timeout"`
-	MaxBodySize       ByteSize `toml:"max_body_size"`
-	TLS               TLS      `toml:"tls"`
-	CORS              CORS     `toml:"cors"`
+	Host              string
+	Port              int
+	ReadHeaderTimeout Duration
+	ReadTimeout       Duration
+	WriteTimeout      Duration
+	IdleTimeout       Duration
+	ShutdownTimeout   Duration
+	MaxBodySize       ByteSize
+	TLS               TLS
+	CORS              CORS
 }
 
-// TLS configures TLS for the HTTP server.
+// TLS configures Transport Layer Security for the network listener.
 type TLS struct {
-	Enabled  bool   `toml:"enabled"`
-	CertFile string `toml:"cert_file"`
-	KeyFile  string `toml:"key_file"`
+	Enabled  bool
+	CertFile string
+	KeyFile  string
 }
 
-// CORS configures cross-origin resource sharing.
+// CORS configures Cross-Origin Resource Sharing response boundaries.
 type CORS struct {
-	Enabled          bool     `toml:"enabled"`
-	AllowedOrigins   []string `toml:"allowed_origins"`
-	AllowedMethods   []string `toml:"allowed_methods"`
-	AllowedHeaders   []string `toml:"allowed_headers"`
-	ExposedHeaders   []string `toml:"exposed_headers"`
-	AllowCredentials bool     `toml:"allow_credentials"`
-	MaxAge           Duration `toml:"max_age"`
+	Enabled          bool
+	AllowedOrigins   []string
+	AllowedMethods   []string
+	AllowedHeaders   []string
+	ExposedHeaders   []string
+	AllowCredentials bool
+	MaxAge           Duration
 }
 
-// Telemetry configures logging and OpenTelemetry export.
+// Telemetry configures structured logging and OpenTelemetry OTLP tracing export.
 type Telemetry struct {
-	ServiceName    string  `toml:"service_name"`
-	Environment    string  `toml:"environment"`
-	LogLevel       string  `toml:"log_level"`
-	LogFormat      string  `toml:"log_format"`
-	OTLPEndpoint   string  `toml:"otlp_endpoint"`
-	OTLPProtocol   string  `toml:"otlp_protocol"`
-	OTLPSampleRate float64 `toml:"otlp_sample_rate"`
-	Redact         Redact  `toml:"redact"`
+	ServiceName    string
+	Environment    string
+	LogLevel       string
+	LogFormat      string
+	OTLPEndpoint   string
+	OTLPProtocol   string
+	OTLPSampleRate float64
+	Redact         Redact
 }
 
-// Redact configures telemetry field redaction.
+// Redact configures field name masking in log streams and tracing metadata.
 type Redact struct {
-	Fields []string `toml:"fields"`
+	Fields []string
 }
 
 // OpenAPI configures global OpenAPI 3.2 document metadata and security contracts.
 type OpenAPI struct {
-	Title           string                           `toml:"title"`
-	Version         string                           `toml:"version"`
-	Description     string                           `toml:"description"`
-	TermsOfService  string                           `toml:"terms_of_service"`
-	Contact         OpenAPIContact                   `toml:"contact"`
-	License         OpenAPILicense                   `toml:"license"`
-	Servers         []OpenAPIServer                  `toml:"servers"`
-	SecuritySchemes map[string]OpenAPISecurityScheme `toml:"security_schemes"`
+	Title           string
+	Version         string
+	Description     string
+	TermsOfService  string
+	Contact         OpenAPIContact
+	License         OpenAPILicense
+	Servers         []OpenAPIServer
+	SecuritySchemes map[string]OpenAPISecurityScheme
 }
 
-// OpenAPIContact configures a contact for the OpenAPI document.
+// OpenAPIContact configures maintainer contact information.
 type OpenAPIContact struct {
-	Name  string `toml:"name"`
-	Email string `toml:"email"`
-	URL   string `toml:"url"`
+	Name  string
+	Email string
+	URL   string
 }
 
-// OpenAPILicense configures a license for the OpenAPI document.
+// OpenAPILicense configures the open source or proprietary license.
 type OpenAPILicense struct {
-	Name string `toml:"name"`
-	URL  string `toml:"url"`
+	Name string
+	URL  string
 }
 
-// OpenAPIServer configures a server for the OpenAPI document.
+// OpenAPIServer configures an environment gateway URL.
 type OpenAPIServer struct {
-	URL         string `toml:"url"`
-	Description string `toml:"description"`
+	URL         string
+	Description string
 }
 
-// OpenAPISecurityScheme configures a security scheme for the OpenAPI document.
+// OpenAPISecurityScheme configures authentication contracts.
 type OpenAPISecurityScheme struct {
-	Type         string `toml:"type"`
-	Scheme       string `toml:"scheme"`
-	BearerFormat string `toml:"bearer_format"`
-	Description  string `toml:"description"`
+	Type         string
+	Scheme       string
+	BearerFormat string
+	Description  string
 }
 
-// I18n configures translation and locale options.
+// I18n configures translation dictionaries and fallback locales.
 type I18n struct {
-	DefaultLocale string `toml:"default_locale"`
-	LocalesDir    string `toml:"locales_dir"`
+	DefaultLocale string
+	LocalesDir    string
 }
 
 // MCP configures the Model Context Protocol endpoint.
 type MCP struct {
-	Enabled bool   `toml:"enabled"`
-	Path    string `toml:"path"`
+	Enabled bool
+	Path    string
 }
 
-// Dependency describes an external Starlark package.
-type Dependency struct {
-	Git    string `toml:"git"`
-	Tag    string `toml:"tag"`
-	Branch string `toml:"branch"`
-	Commit string `toml:"commit"`
-	Path   string `toml:"path"`
-}
-
-// Default returns a Config initialized with conservative defaults.
+// Default returns a Config initialized with conservative operational limits.
 func Default() *Config {
 	return &Config{
 		Server: Server{
@@ -156,6 +147,5 @@ func Default() *Config {
 		MCP: MCP{
 			Path: "/mcp",
 		},
-		Dependencies: map[string]Dependency{},
 	}
 }

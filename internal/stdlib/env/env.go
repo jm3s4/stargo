@@ -42,6 +42,18 @@ func (e *Value) Hash() (uint32, error) {
 	return 0, errors.New("unhashable type: env")
 }
 
+// Iterate implements [starlark.Iterable] to support the 'in' operator and iteration in Starlark.
+func (e *Value) Iterate() starlark.Iterator {
+	environ := os.Environ()
+	keys := make([]starlark.Value, 0, len(environ))
+	for _, item := range environ {
+		if k, _, ok := strings.Cut(item, "="); ok {
+			keys = append(keys, starlark.String(k))
+		}
+	}
+	return starlark.NewList(keys).Iterate()
+}
+
 // Get retrieves an environment variable via dictionary indexing (env["VAR"]).
 // If the variable is unset, it returns found=false, causing Starlark to raise a KeyError.
 func (e *Value) Get(key starlark.Value) (starlark.Value, bool, error) {

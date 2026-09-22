@@ -4,16 +4,15 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/ju4n97/stargo/internal/app"
 	"github.com/ju4n97/stargo/internal/i18n"
+	"github.com/ju4n97/stargo/internal/openapi"
 	"github.com/ju4n97/stargo/internal/runtime"
 	"github.com/ju4n97/stargo/internal/server"
 	"github.com/ju4n97/stargo/internal/stdlib"
-	"github.com/ju4n97/stargo/internal/stdlib/app"
-	"github.com/ju4n97/stargo/internal/stdlib/openapi"
 	"github.com/ju4n97/stargo/internal/telemetry"
 )
 
@@ -30,6 +29,12 @@ func newServeCommand() *cli.Command {
 				Aliases: []string{"c"},
 				Usage:   "Path to entrypoint manifest or remote URI",
 				Sources: cli.EnvVars("STARGO_CONFIG"),
+			},
+			&cli.StringFlag{
+				Name:    "project-root",
+				Aliases: []string{"r", "root"},
+				Usage:   "Root directory for workspace imports (defaults to manifest directory)",
+				Sources: cli.EnvVars("STARGO_PROJECT_ROOT"),
 			},
 			&cli.StringFlag{
 				Name:    "host",
@@ -60,15 +65,13 @@ func newServeCommand() *cli.Command {
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			target := resolveTarget(cmd)
-
-			engine := runtime.NewEngine(runtime.WithProjectRoot("."))
-			stdlib.Register(engine)
-
-			entrypoint := target
-			if !strings.HasPrefix(entrypoint, "//") && !strings.HasPrefix(entrypoint, "@") {
-				entrypoint = "//" + strings.TrimPrefix(entrypoint, "./")
+			entrypoint, projectRoot, err := resolveTargetAndRoot(cmd)
+			if err != nil {
+				return err
 			}
+
+			engine := runtime.NewEngine(runtime.WithProjectRoot(projectRoot))
+			stdlib.Register(engine)
 
 			slog.Info("compiling manifest", "target", entrypoint)
 			globals, err := engine.Load(entrypoint)
@@ -97,13 +100,17 @@ func newServeCommand() *cli.Command {
 				cfg.Telemetry.LogFormat = fmt
 			}
 
-			runtime.WithStdModule("openapi", openapi.Module(appInstance, cfg.OpenAPI, nil))(engine)
-
 			shutdown, err := telemetry.Setup(ctx, cfg.Telemetry)
 			if err != nil {
 				return fmt.Errorf("telemetry setup: %w", err)
 			}
 			defer func() { _ = shutdown(context.Background()) }()
+
+			compiler := openapi.NewCompiler(cfg.OpenAPI, nil)
+			openAPIDoc, err := compiler.Compile(appInstance.Endpoints())
+			if err != nil {
+				return fmt.Errorf("compile openapi: %w", err)
+			}
 
 			bundle := i18n.DefaultBundle()
 			if cfg.I18n.LocalesDir != "" {
@@ -113,7 +120,7 @@ func newServeCommand() *cli.Command {
 			endpoints := appInstance.Endpoints()
 			slog.Info("server listening", "host", cfg.Server.Host, "port", cfg.Server.Port, "routes", len(endpoints))
 
-			srv := server.NewServer(cfg.Server, engine, bundle, endpoints)
+			srv := server.NewServer(cfg.Server, engine, bundle, endpoints, openAPIDoc)
 			return srv.Start(ctx)
 		},
 	}

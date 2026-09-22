@@ -212,43 +212,6 @@ func TestConfig_Validate(t *testing.T) {
 			},
 			wantErr: "mcp.path must not contain query or fragment",
 		},
-
-		// Dependencies
-		{
-			name: "dependency empty name",
-			modify: func(c *config.Config) {
-				c.Dependencies[" "] = config.Dependency{Path: "/path"}
-			},
-			wantErr: "dependencies contains an empty name",
-		},
-		{
-			name: "dependency neither git nor path",
-			modify: func(c *config.Config) {
-				c.Dependencies["pkg"] = config.Dependency{}
-			},
-			wantErr: "dependencies.pkg must define exactly one of git or path",
-		},
-		{
-			name: "dependency both git and path",
-			modify: func(c *config.Config) {
-				c.Dependencies["pkg"] = config.Dependency{Git: "repo", Path: "/pkg"}
-			},
-			wantErr: "dependencies.pkg must define exactly one of git or path",
-		},
-		{
-			name: "dependency multiple git refs",
-			modify: func(c *config.Config) {
-				c.Dependencies["pkg"] = config.Dependency{Git: "repo", Tag: "v1.0", Branch: "main"}
-			},
-			wantErr: "dependencies.pkg tag, branch, and commit are mutually exclusive",
-		},
-		{
-			name: "path dependency with git ref",
-			modify: func(c *config.Config) {
-				c.Dependencies["pkg"] = config.Dependency{Path: "/pkg", Tag: "v1.0"}
-			},
-			wantErr: "dependencies.pkg path dependencies cannot specify git refs",
-		},
 	}
 
 	for _, tc := range tests {

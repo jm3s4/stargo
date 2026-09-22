@@ -9,13 +9,12 @@ import (
 
 	"go.starlark.net/starlark"
 
+	"github.com/ju4n97/stargo/internal/app"
 	"github.com/ju4n97/stargo/internal/config"
 	"github.com/ju4n97/stargo/internal/i18n"
 	"github.com/ju4n97/stargo/internal/runtime"
 	"github.com/ju4n97/stargo/internal/server"
 	"github.com/ju4n97/stargo/internal/stdlib"
-	"github.com/ju4n97/stargo/internal/stdlib/app"
-	"github.com/ju4n97/stargo/internal/stdlib/openapi"
 	libsql "github.com/ju4n97/stargo/internal/stdlib/sql"
 	"github.com/ju4n97/stargo/internal/telemetry"
 )
@@ -116,14 +115,12 @@ func New(entrypoint string, opts ...Option) (*App, error) {
 		return nil, fmt.Errorf("setup telemetry: %w", err)
 	}
 
-	runtime.WithStdModule("openapi", openapi.Module(appInstance, cfg.OpenAPI, nil))(engine)
-
 	bundle := i18n.DefaultBundle()
 	if cfg.I18n.LocalesDir != "" {
 		_ = i18n.LoadDir(bundle, cfg.I18n.LocalesDir)
 	}
 
-	srv := server.NewServer(cfg.Server, engine, bundle, appInstance.Endpoints())
+	srv := server.NewServer(cfg.Server, engine, bundle, appInstance.Endpoints(), nil)
 
 	return &App{
 		appInstance: appInstance,

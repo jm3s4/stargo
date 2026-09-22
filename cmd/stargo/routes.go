@@ -4,14 +4,13 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/ju4n97/stargo/internal/app"
 	"github.com/ju4n97/stargo/internal/cliutil"
 	"github.com/ju4n97/stargo/internal/runtime"
 	"github.com/ju4n97/stargo/internal/stdlib"
-	"github.com/ju4n97/stargo/internal/stdlib/app"
 )
 
 // newRoutesCommand lists all endpoints registered in the entrypoint manifest.
@@ -28,15 +27,13 @@ func newRoutesCommand() *cli.Command {
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			target := resolveTarget(cmd)
-
-			engine := runtime.NewEngine(runtime.WithProjectRoot("."))
-			stdlib.Register(engine)
-
-			entrypoint := target
-			if !strings.HasPrefix(entrypoint, "//") && !strings.HasPrefix(entrypoint, "@") {
-				entrypoint = "//" + strings.TrimPrefix(entrypoint, "./")
+			entrypoint, projectRoot, err := resolveTargetAndRoot(cmd)
+			if err != nil {
+				return err
 			}
+
+			engine := runtime.NewEngine(runtime.WithProjectRoot(projectRoot))
+			stdlib.Register(engine)
 
 			globals, err := engine.Load(entrypoint)
 			if err != nil {

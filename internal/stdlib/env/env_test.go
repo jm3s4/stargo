@@ -2,10 +2,12 @@ package env_test
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
 	"go.starlark.net/starlark"
+	"go.starlark.net/syntax"
 
 	"github.com/ju4n97/stargo/internal/runtime"
 	"github.com/ju4n97/stargo/internal/stdlib/env"
@@ -110,6 +112,43 @@ func TestEnv_TypedGetters(t *testing.T) {
 			t.Errorf("got %d, want fallback 3000", v)
 		}
 	})
+}
+
+// TestEnv_InOperator verifies membership checking using Starlark's 'in' operator.
+func TestEnv_InOperator(t *testing.T) {
+	_ = os.Setenv("TEST_STARGO_KEY", "active")
+	defer os.Unsetenv("TEST_STARGO_KEY")
+
+	mod := env.Module()
+	envVal := mod["env"]
+	thread := &starlark.Thread{Name: "test"}
+
+	// Evaluate: "TEST_STARGO_KEY" in env
+	script := `
+def check(e):
+    return "TEST_STARGO_KEY" in e, "NON_EXISTENT_KEY_123" in e
+`
+	globals, err := starlark.ExecFileOptions(&syntax.FileOptions{}, thread, "test.star", script, nil)
+	if err != nil {
+		t.Fatalf("script compile error: %v", err)
+	}
+
+	checkFn := globals["check"].(starlark.Callable)
+	res, err := starlark.Call(thread, checkFn, starlark.Tuple{envVal}, nil)
+	if err != nil {
+		t.Fatalf("eval 'in' operator error: %v", err)
+	}
+
+	tuple := res.(starlark.Tuple)
+	hasKey := bool(tuple[0].(starlark.Bool))
+	hasFakeKey := bool(tuple[1].(starlark.Bool))
+
+	if !hasKey {
+		t.Errorf("expected 'TEST_STARGO_KEY' in env to be True")
+	}
+	if hasFakeKey {
+		t.Errorf("expected 'NON_EXISTENT_KEY_123' in env to be False")
+	}
 }
 
 // TestEnv_StarlarkIntegration verifies Python-style mapping access inside Starlark scripts.

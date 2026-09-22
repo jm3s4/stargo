@@ -83,7 +83,7 @@ func (r *Resolver) Resolve(importPath, currentFile string) (ResolvedModule, erro
 			Canonical: "@std//" + name + ".star",
 		}, nil
 
-	// Native Go module: @native//<name> (no .star because it is compiled Go, not a file)
+	// Native Go module: @native//<name>
 	case strings.HasPrefix(raw, "@native//"):
 		name := strings.TrimPrefix(raw, "@native//")
 		if name == "" || strings.Contains(name, "/") || strings.HasSuffix(name, ".star") {
@@ -98,7 +98,7 @@ func (r *Resolver) Resolve(importPath, currentFile string) (ResolvedModule, erro
 
 	// Project root import: //<path>.star
 	case strings.HasPrefix(raw, "//"):
-		subPath := strings.TrimPrefix(raw, "//")
+		subPath := strings.TrimLeft(strings.TrimPrefix(raw, "//"), "/")
 		if !strings.HasSuffix(subPath, ".star") {
 			return ResolvedModule{}, fmt.Errorf("project import %q must end with .star", raw)
 		}
@@ -120,12 +120,15 @@ func (r *Resolver) Resolve(importPath, currentFile string) (ResolvedModule, erro
 		if !strings.HasSuffix(raw, ".star") {
 			return ResolvedModule{}, fmt.Errorf("relative import %q must end with .star", raw)
 		}
-		callerDir := path.Dir(currentFile)
+		callerDir := path.Dir(strings.TrimPrefix(currentFile, "//"))
 		target := path.Clean(path.Join(callerDir, raw))
+		if strings.HasPrefix(target, "..") || target == "." {
+			return ResolvedModule{}, fmt.Errorf("relative import %q escapes workspace root", raw)
+		}
 		return ResolvedModule{
 			Category:  CategoryRelative,
 			Path:      target,
-			Canonical: target,
+			Canonical: "//" + target,
 		}, nil
 
 	// External package: @<pkg>//<path>.star
@@ -145,7 +148,6 @@ func (r *Resolver) Resolve(importPath, currentFile string) (ResolvedModule, erro
 			return ResolvedModule{}, fmt.Errorf("package import %q escapes package root", raw)
 		}
 
-		// Prevent importing private modules from packages similar to Go's internal package
 		if strings.HasPrefix(clean, "internal/") || strings.HasPrefix(path.Base(clean), "_") {
 			return ResolvedModule{}, fmt.Errorf("cannot import private module %q from package @%s", clean, pkgName)
 		}
@@ -162,7 +164,7 @@ func (r *Resolver) Resolve(importPath, currentFile string) (ResolvedModule, erro
 	}
 }
 
-// cleanPath prevents directory traversal attacks (e.g. "../secret.star").
+// cleanSubpath prevents directory traversal attacks.
 func cleanSubpath(p string) (string, error) {
 	clean := path.Clean(p)
 	if clean == ".." || strings.HasPrefix(clean, "../") {

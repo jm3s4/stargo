@@ -34,6 +34,8 @@ Start the HTTP API server from an entrypoint manifest
 
 **--port, -p**="": Port to bind the listener (default: 0)
 
+**--project-root, -r, --root**="": Root directory for workspace imports (defaults to manifest directory)
+
 **--verbose, -v**: Enable debug logging (shorthand for --log-level=debug)
 
 ## build, b

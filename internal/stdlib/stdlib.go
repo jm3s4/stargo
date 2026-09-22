@@ -3,7 +3,6 @@ package stdlib
 import (
 	"go.starlark.net/starlark"
 
-	"github.com/ju4n97/stargo/internal/config"
 	"github.com/ju4n97/stargo/internal/runtime"
 	"github.com/ju4n97/stargo/internal/stdlib/app"
 	"github.com/ju4n97/stargo/internal/stdlib/crypto"
@@ -33,7 +32,7 @@ func All() map[string]starlark.StringDict {
 		"http":     http.Module(),
 		"json":     json.Module(),
 		"math":     math.Module(),
-		"openapi":  openapi.Module(nil, config.OpenAPI{}, nil),
+		"openapi":  openapi.Module(),
 		"problem":  problem.Module(),
 		"random":   random.Module(),
 		"regex":    regex.Module(),

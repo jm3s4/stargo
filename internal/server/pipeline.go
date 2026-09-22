@@ -7,15 +7,16 @@ import (
 	"fmt"
 	"io"
 	stdhttp "net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"go.starlark.net/starlark"
 
+	"github.com/ju4n97/stargo/internal/app"
 	"github.com/ju4n97/stargo/internal/i18n"
 	"github.com/ju4n97/stargo/internal/runtime"
 	core "github.com/ju4n97/stargo/internal/schema"
-	"github.com/ju4n97/stargo/internal/stdlib/app"
 	"github.com/ju4n97/stargo/internal/stdlib/problem"
 	stdlibschema "github.com/ju4n97/stargo/internal/stdlib/schema"
 	"github.com/ju4n97/stargo/internal/stdlib/stream"
@@ -173,8 +174,7 @@ func composeMiddlewares(mws []starlark.Callable, finalHandler starlark.Callable)
 	}
 
 	current := finalHandler
-	for i := len(mws) - 1; i >= 0; i-- {
-		mw := mws[i]
+	for _, mw := range slices.Backward(mws) {
 		next := current
 		current = starlark.NewBuiltin(
 			"middleware_step",
@@ -324,13 +324,20 @@ func (p *Pipeline) writeResponse(w stdhttp.ResponseWriter, status int, payload a
 
 	w.WriteHeader(status)
 
+	// Direct raw byte write: bypass JSON re-encoding if payload is already raw bytes
+	switch v := payload.(type) {
+	case []byte:
+		_, _ = w.Write(v)
+		return
+	case json.RawMessage:
+		_, _ = w.Write(v)
+		return
+	}
+
+	// Non-JSON string payloads write directly
 	if !strings.HasPrefix(ct, "application/json") && !strings.HasSuffix(ct, "+json") {
-		switch v := payload.(type) {
-		case string:
-			_, _ = io.WriteString(w, v)
-			return
-		case []byte:
-			_, _ = w.Write(v)
+		if s, ok := payload.(string); ok {
+			_, _ = io.WriteString(w, s)
 			return
 		}
 	}

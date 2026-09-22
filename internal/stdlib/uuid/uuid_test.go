@@ -76,37 +76,74 @@ func TestUUID_V7(t *testing.T) {
 
 // TestUUID_IsValid verifies validation table across valid and invalid candidates.
 func TestUUID_IsValid(t *testing.T) {
-	t.Parallel()
+	t.Run("verify edge-cases", func(t *testing.T) {
+		t.Parallel()
 
-	mod := uuid.Module()
-	thread := &starlark.Thread{Name: "test-thread"}
-	uuidStruct := mod["uuid"].(*starlarkstruct.Struct)
-	isValidFn, _ := uuidStruct.Attr("is_valid")
+		mod := uuid.Module()
+		thread := &starlark.Thread{Name: "test-thread"}
+		uuidStruct := mod["uuid"].(*starlarkstruct.Struct)
+		isValidFn, _ := uuidStruct.Attr("is_valid")
 
-	tests := []struct {
-		candidate string
-		want      bool
-	}{
-		{"0191eb5a-7360-7a09-9fd8-fa76b2512f6b", true},
-		{"00000000-0000-0000-0000-000000000000", true},
-		{"not-a-uuid", false},
-		{"0191eb5a73607a099fd8fa76b2512f6b", false},
-		{"", false},
-	}
+		tests := []struct {
+			candidate string
+			want      bool
+		}{
+			{"0191eb5a-7360-7a09-9fd8-fa76b2512f6b", true},
+			{"00000000-0000-0000-0000-000000000000", true},
+			{"not-a-uuid", false},
+			{"0191eb5a73607a099fd8fa76b2512f6b", false},
+			{"", false},
+		}
 
-	for _, tc := range tests {
-		t.Run(tc.candidate, func(t *testing.T) {
-			t.Parallel()
+		for _, tc := range tests {
+			t.Run(tc.candidate, func(t *testing.T) {
+				t.Parallel()
 
-			res, err := isValidFn.(starlark.Callable).CallInternal(thread, starlark.Tuple{starlark.String(tc.candidate)}, nil)
+				res, err := isValidFn.(starlark.Callable).CallInternal(thread, starlark.Tuple{starlark.String(tc.candidate)}, nil)
+				if err != nil {
+					t.Fatalf("is_valid(%q) error: %v", tc.candidate, err)
+				}
+				if got := bool(res.(starlark.Bool)); got != tc.want {
+					t.Errorf("is_valid(%q) = %v, want %v", tc.candidate, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("verify case-insensitive", func(t *testing.T) {
+		t.Parallel()
+
+		mod := uuid.Module()
+		uuidStruct := mod["uuid"].(*starlarkstruct.Struct)
+		isValidFn, _ := uuidStruct.Attr("is_valid")
+		thread := &starlark.Thread{Name: "test"}
+
+		tests := []struct {
+			candidate string
+			wantValid bool
+		}{
+			{"550e8400-e29b-41d4-a716-446655440000", true}, // standard lowercase
+			{"550E8400-E29B-41D4-A716-446655440000", true}, // uppercase
+			{"0191eb5a-7360-7a09-9fd8-fa76b2512f6b", true}, // v7
+			{"not-a-uuid", false},
+			{"", false},
+		}
+
+		for _, tc := range tests {
+			res, err := isValidFn.(starlark.Callable).CallInternal(
+				thread,
+				starlark.Tuple{starlark.String(tc.candidate)},
+				nil,
+			)
 			if err != nil {
-				t.Fatalf("is_valid(%q) error: %v", tc.candidate, err)
+				t.Fatalf("unexpected error validating %q: %v", tc.candidate, err)
 			}
-			if got := bool(res.(starlark.Bool)); got != tc.want {
-				t.Errorf("is_valid(%q) = %v, want %v", tc.candidate, got, tc.want)
+
+			if got := bool(res.(starlark.Bool)); got != tc.wantValid {
+				t.Errorf("is_valid(%q) = %v, want %v", tc.candidate, got, tc.wantValid)
 			}
-		})
-	}
+		}
+	})
 }
 
 // TestUUID_StarlarkIntegration verifies script loading through the runtime Engine matching docs.

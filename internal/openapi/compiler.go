@@ -4,17 +4,18 @@ import (
 	"encoding/json"
 	"fmt"
 	stdhttp "net/http"
-	"reflect"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	"sigs.k8s.io/yaml"
+
+	"github.com/ju4n97/stargo/internal/app"
 	"github.com/ju4n97/stargo/internal/config"
-	core "github.com/ju4n97/stargo/internal/schema"
-	"github.com/ju4n97/stargo/internal/stdlib/app"
+	"github.com/ju4n97/stargo/internal/schema"
 	"github.com/ju4n97/stargo/internal/stdlib/problem"
-	stdlibschema "github.com/ju4n97/stargo/internal/stdlib/schema"
+	libschema "github.com/ju4n97/stargo/internal/stdlib/schema"
 	"github.com/ju4n97/stargo/internal/stdlib/stream"
 )
 
@@ -49,13 +50,13 @@ func (d *Document) ETag() string {
 // Compiler builds OpenAPI 3.2 documents from routes, schemas, and configuration.
 type Compiler struct {
 	cfg      config.OpenAPI
-	registry *core.Registry
+	registry *schema.Registry
 }
 
 // NewCompiler initializes a Compiler instance.
-func NewCompiler(cfg config.OpenAPI, registry *core.Registry) *Compiler {
+func NewCompiler(cfg config.OpenAPI, registry *schema.Registry) *Compiler {
 	if registry == nil {
-		registry = core.NewRegistry()
+		registry = schema.NewRegistry()
 	}
 	return &Compiler{
 		cfg:      cfg,
@@ -65,6 +66,9 @@ func NewCompiler(cfg config.OpenAPI, registry *core.Registry) *Compiler {
 
 // Compile compiles registered endpoints into an immutable OpenAPI 3.2 Document.
 func (c *Compiler) Compile(endpoints []*app.Endpoint) (*Document, error) {
+	// Discover and register all named schemas across inputs and outputs
+	c.collectEndpointSchemas(endpoints)
+
 	doc := make(map[string]any)
 	doc["openapi"] = "3.2.0"
 
@@ -232,7 +236,11 @@ func (c *Compiler) Compile(endpoints []*app.Endpoint) (*Document, error) {
 		return nil, fmt.Errorf("serialize openapi json: %w", err)
 	}
 
-	yamlBytes := []byte(emitYAML(doc, 0))
+	yamlBytes, err := yaml.JSONToYAML(jsonBytes)
+	if err != nil {
+		return nil, fmt.Errorf("convert openapi json to yaml: %w", err)
+	}
+
 	etag := ComputeETag(jsonBytes)
 
 	return &Document{
@@ -241,6 +249,67 @@ func (c *Compiler) Compile(endpoints []*app.Endpoint) (*Document, error) {
 		yaml: yamlBytes,
 		etag: etag,
 	}, nil
+}
+
+// collectEndpointSchemas traverses all endpoints and indexes referenced named schemas into the registry.
+func (c *Compiler) collectEndpointSchemas(endpoints []*app.Endpoint) {
+	for _, ep := range endpoints {
+		if ep.Input != nil {
+			if ep.Input.Path != nil {
+				c.collectSchema(ep.Input.Path)
+			}
+			if ep.Input.Query != nil {
+				c.collectSchema(ep.Input.Query)
+			}
+			if ep.Input.Header != nil {
+				c.collectSchema(ep.Input.Header)
+			}
+			if ep.Input.Body != nil {
+				c.collectSchema(ep.Input.Body)
+			}
+		}
+
+		for _, outVal := range ep.Output {
+			if s, err := libschema.ExtractSchema(outVal); err == nil {
+				c.collectSchema(s)
+			} else if s, ok := outVal.(schema.Schema); ok {
+				c.collectSchema(s)
+			} else if streamVal, ok := stream.ExtractStream(outVal); ok && streamVal.Schema != nil {
+				c.collectSchema(streamVal.Schema)
+			}
+		}
+	}
+}
+
+// collectSchema recursively discovers named schemas across objects, lists, records, and polymorphic unions.
+func (c *Compiler) collectSchema(s schema.Schema) {
+	if s == nil {
+		return
+	}
+
+	switch v := s.(type) {
+	case *schema.ObjectSchema:
+		if v.IsNamed() {
+			if _, exists := c.registry.Get(v.Name); exists {
+				return
+			}
+			c.registry.Register(v)
+		}
+		for _, prop := range v.Properties {
+			c.collectSchema(prop)
+		}
+
+	case *schema.ListSchema:
+		c.collectSchema(v.Item)
+
+	case *schema.RecordSchema:
+		c.collectSchema(v.Value)
+
+	case *schema.UnionSchema:
+		for _, branch := range v.Schemas {
+			c.collectSchema(branch)
+		}
+	}
 }
 
 // compileParameters converts path, query, and header schemas into OpenAPI parameter definitions.
@@ -252,7 +321,7 @@ func (c *Compiler) compileParameters(input *app.IngressContract) []map[string]an
 	var params []map[string]any
 
 	if input.Path != nil {
-		if obj, ok := input.Path.(*core.ObjectSchema); ok {
+		if obj, ok := input.Path.(*schema.ObjectSchema); ok {
 			for name, s := range obj.Properties {
 				p := map[string]any{
 					"name":     name,
@@ -269,7 +338,7 @@ func (c *Compiler) compileParameters(input *app.IngressContract) []map[string]an
 	}
 
 	if input.Query != nil {
-		if obj, ok := input.Query.(*core.ObjectSchema); ok {
+		if obj, ok := input.Query.(*schema.ObjectSchema); ok {
 			for name, s := range obj.Properties {
 				p := map[string]any{
 					"name":     name,
@@ -286,7 +355,7 @@ func (c *Compiler) compileParameters(input *app.IngressContract) []map[string]an
 	}
 
 	if input.Header != nil {
-		if obj, ok := input.Header.(*core.ObjectSchema); ok {
+		if obj, ok := input.Header.(*schema.ObjectSchema); ok {
 			for name, s := range obj.Properties {
 				p := map[string]any{
 					"name":     name,
@@ -306,12 +375,12 @@ func (c *Compiler) compileParameters(input *app.IngressContract) []map[string]an
 }
 
 // compileRequestBody converts a request body schema into an OpenAPI requestBody definition.
-func (c *Compiler) compileRequestBody(bodySchema core.Schema) map[string]any {
+func (c *Compiler) compileRequestBody(bodySchema schema.Schema) map[string]any {
 	rb := make(map[string]any)
 	rb["required"] = true
 
 	content := make(map[string]any)
-	if bodySchema.Kind() == core.KindFile {
+	if bodySchema.Kind() == schema.KindFile {
 		content["multipart/form-data"] = map[string]any{
 			"schema": bodySchema.OpenAPISchema(),
 		}
@@ -355,9 +424,14 @@ func (c *Compiler) compileResponses(ep *app.Endpoint) (map[string]any, bool) {
 		respObj := map[string]any{"description": desc}
 		content := make(map[string]any)
 
-		if schemaVal, ok := stdlibschema.ExtractSchema(outVal); ok == nil {
+		if schemaVal, err := libschema.ExtractSchema(outVal); err == nil {
 			content["application/json"] = map[string]any{
 				"schema": schemaVal.OpenAPISchema(),
+			}
+			respObj["content"] = content
+		} else if s, ok := outVal.(schema.Schema); ok {
+			content["application/json"] = map[string]any{
+				"schema": s.OpenAPISchema(),
 			}
 			respObj["content"] = content
 		} else if streamVal, ok := stream.ExtractStream(outVal); ok {
@@ -452,98 +526,4 @@ func isDocumentationRoute(p string) bool {
 		strings.HasSuffix(clean, "/swagger") ||
 		strings.HasSuffix(clean, "/redoc") ||
 		strings.HasSuffix(clean, "/elements")
-}
-
-// emitYAML formats an arbitrary data structure into clean, indented YAML text.
-// It uses reflection to ensure slices of concrete types (e.g. []map[string]any)
-// format as valid YAML lists rather than raw Go debug text.
-func emitYAML(data any, depth int) string {
-	if data == nil {
-		return "null\n"
-	}
-
-	val := reflect.ValueOf(data)
-	indent := strings.Repeat("  ", depth)
-
-	switch val.Kind() {
-	case reflect.Map:
-		if val.Len() == 0 {
-			return "{}\n"
-		}
-		var sb strings.Builder
-		if depth > 0 {
-			sb.WriteString("\n")
-		}
-
-		keys := make([]string, 0, val.Len())
-		for _, k := range val.MapKeys() {
-			keys = append(keys, fmt.Sprintf("%v", k.Interface()))
-		}
-		sort.Strings(keys)
-
-		for _, k := range keys {
-			v := val.MapIndex(reflect.ValueOf(k)).Interface()
-			sb.WriteString(indent)
-			sb.WriteString(k)
-			sb.WriteString(": ")
-			vVal := reflect.ValueOf(v)
-			if vVal.IsValid() && (vVal.Kind() == reflect.Map || vVal.Kind() == reflect.Slice) {
-				sb.WriteString(emitYAML(v, depth+1))
-			} else {
-				sb.WriteString(formatYAMLScalar(v))
-				sb.WriteString("\n")
-			}
-		}
-		return sb.String()
-
-	case reflect.Slice:
-		if val.Len() == 0 {
-			return "[]\n"
-		}
-		var sb strings.Builder
-		sb.WriteString("\n")
-		for i := 0; i < val.Len(); i++ {
-			item := val.Index(i).Interface()
-			itemVal := reflect.ValueOf(item)
-			sb.WriteString(indent)
-			sb.WriteString("- ")
-
-			if itemVal.IsValid() && itemVal.Kind() == reflect.Map {
-				// Format map elements inline under the list marker
-				itemYAML := emitYAML(item, depth+1)
-				trimmed := strings.TrimPrefix(itemYAML, "\n"+indent+"  ")
-				sb.WriteString(trimmed)
-			} else if itemVal.IsValid() && itemVal.Kind() == reflect.Slice {
-				sb.WriteString(emitYAML(item, depth+1))
-			} else {
-				sb.WriteString(formatYAMLScalar(item))
-				sb.WriteString("\n")
-			}
-		}
-		return sb.String()
-
-	default:
-		return formatYAMLScalar(data) + "\n"
-	}
-}
-
-// formatYAMLScalar converts a scalar value into its YAML representation.
-func formatYAMLScalar(val any) string {
-	if val == nil {
-		return "null"
-	}
-	switch v := val.(type) {
-	case string:
-		if strings.ContainsAny(v, ":#{}[]\n,*&?|-<>=!%@`") || v == "" || v == "true" || v == "false" || v == "null" {
-			return `"` + strings.ReplaceAll(v, `"`, `\"`) + `"`
-		}
-		return v
-	case bool:
-		if v {
-			return "true"
-		}
-		return "false"
-	default:
-		return fmt.Sprintf("%v", v)
-	}
 }

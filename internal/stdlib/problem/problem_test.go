@@ -1,136 +1,61 @@
 package problem_test
 
 import (
-	"fmt"
-	"strings"
 	"testing"
 
-	"github.com/google/go-cmp/cmp"
 	"go.starlark.net/starlark"
 	"go.starlark.net/starlarkstruct"
 
-	"github.com/ju4n97/stargo/internal/runtime"
-	"github.com/ju4n97/stargo/internal/stdlib/problem"
+	stdlibproblem "github.com/ju4n97/stargo/internal/stdlib/problem"
 )
 
-// TestProblem_New verifies title inference, URN generation, and extension serialization.
-func TestProblem_New(t *testing.T) {
+// TestProblem_BuiltinNew verifies Starlark instantiation and attribute extraction.
+func TestProblem_BuiltinNew(t *testing.T) {
 	t.Parallel()
 
-	mod := problem.Module()
-	thread := &starlark.Thread{Name: "test-thread"}
+	mod := stdlibproblem.Module()
 	probStruct := mod["problem"].(*starlarkstruct.Struct)
 	newFn, _ := probStruct.Attr("new")
+	thread := &starlark.Thread{Name: "test"}
 
-	t.Run("defaults and IANA title inference", func(t *testing.T) {
-		t.Parallel()
+	args := starlark.Tuple{starlark.MakeInt(404), starlark.String("Item not found")}
+	kwargs := []starlark.Tuple{
+		{starlark.String("item_id"), starlark.MakeInt(123)},
+	}
 
-		args := starlark.Tuple{starlark.MakeInt(404), starlark.String("User does not exist")}
-		res, err := newFn.(starlark.Callable).CallInternal(thread, args, nil)
-		if err != nil {
-			t.Fatalf("problem.new() error: %v", err)
-		}
+	resVal, err := newFn.(starlark.Callable).CallInternal(thread, args, kwargs)
+	if err != nil {
+		t.Fatalf("problem.new() error: %v", err)
+	}
 
-		prob, ok := problem.ExtractProblem(res)
-		if !ok {
-			t.Fatalf("expected ProblemValue, got %T", res)
-		}
+	prob, ok := stdlibproblem.ExtractProblem(resVal)
+	if !ok {
+		t.Fatalf("expected ExtractProblem to succeed on %T", resVal)
+	}
 
-		want := map[string]any{
-			"status": 404,
-			"title":  "Not Found",
-			"detail": "User does not exist",
-			"type":   "urn:stargo:error:not-found",
-		}
-
-		if diff := cmp.Diff(want, prob.ToMap()); diff != "" {
-			t.Errorf("ToMap() mismatch (-want +got):\n%s", diff)
-		}
-	})
-
-	t.Run("custom extensions and attributes", func(t *testing.T) {
-		t.Parallel()
-
-		args := starlark.Tuple{starlark.MakeInt(422)}
-		kwargs := []starlark.Tuple{
-			{starlark.String("detail"), starlark.String("Invalid input")},
-			{starlark.String("invalid_params"), starlark.NewList([]starlark.Value{
-				starlark.String("email"),
-			})},
-		}
-
-		res, err := newFn.(starlark.Callable).CallInternal(thread, args, kwargs)
-		if err != nil {
-			t.Fatalf("problem.new() error: %v", err)
-		}
-
-		prob, _ := problem.ExtractProblem(res)
-		if prob.Title != "Unprocessable Entity" {
-			t.Errorf("title = %q, want 'Unprocessable Entity'", prob.Title)
-		}
-
-		want := map[string]any{
-			"status":         422,
-			"title":          "Unprocessable Entity",
-			"detail":         "Invalid input",
-			"type":           "urn:stargo:error:unprocessable-entity",
-			"invalid_params": []any{"email"},
-		}
-
-		if diff := cmp.Diff(want, prob.ToMap()); diff != "" {
-			t.Errorf("ToMap() mismatch (-want +got):\n%s", diff)
-		}
-	})
-
-	t.Run("rejects invalid status range", func(t *testing.T) {
-		t.Parallel()
-
-		args := starlark.Tuple{starlark.MakeInt(99)}
-		_, err := newFn.(starlark.Callable).CallInternal(thread, args, nil)
-		if err == nil {
-			t.Fatal("expected error for status 99, got nil")
-		}
-	})
+	if prob.Status != 404 {
+		t.Errorf("Status = %d, want 404", prob.Status)
+	}
+	if prob.Detail != "Item not found" {
+		t.Errorf("Detail = %q, want 'Item not found'", prob.Detail)
+	}
+	if val, exists := prob.Extensions["item_id"]; !exists || val.(int64) != 123 {
+		t.Errorf("expected extension item_id = 123, got %v", val)
+	}
 }
 
-// TestProblem_StarlarkIntegration verifies loading and invoking problem inside Starlark scripts.
-func TestProblem_StarlarkIntegration(t *testing.T) {
+// TestProblem_InvalidStatus verifies error reporting on out-of-range status codes.
+func TestProblem_InvalidStatus(t *testing.T) {
 	t.Parallel()
 
-	scripts := map[string]string{
-		"main.star": `
-load("@std//problem.star", "problem")
+	mod := stdlibproblem.Module()
+	probStruct := mod["problem"].(*starlarkstruct.Struct)
+	newFn, _ := probStruct.Attr("new")
+	thread := &starlark.Thread{Name: "test"}
 
-err_404 = problem.new(404, "Not found")
-err_500 = problem.new(500, title = "Database Down", type_uri = "urn:custom:db-error")
-`,
-	}
-
-	engine := runtime.NewEngine(
-		runtime.WithProjectRoot("/"),
-		runtime.WithFileReader(func(filePath string) ([]byte, error) {
-			clean := strings.TrimPrefix(filePath, "/")
-			code, ok := scripts[clean]
-			if !ok {
-				return nil, fmt.Errorf("file not found: %s", filePath)
-			}
-			return []byte(code), nil
-		}),
-		runtime.WithStdModule("problem", problem.Module()),
-	)
-
-	globals, err := engine.Load("//main.star")
-	if err != nil {
-		t.Fatalf("engine.Load() error: %v", err)
-	}
-
-	prob404, ok := problem.ExtractProblem(globals["err_404"])
-	if !ok || prob404.Status != 404 || prob404.TypeURI != "urn:stargo:error:not-found" {
-		t.Errorf("err_404 unexpected: %+v", prob404)
-	}
-
-	prob500, ok := problem.ExtractProblem(globals["err_500"])
-	if !ok || prob500.Title != "Database Down" || prob500.TypeURI != "urn:custom:db-error" {
-		t.Errorf("err_500 unexpected: %+v", prob500)
+	args := starlark.Tuple{starlark.MakeInt(99)}
+	_, err := newFn.(starlark.Callable).CallInternal(thread, args, nil)
+	if err == nil {
+		t.Fatal("expected error on status 99, got nil")
 	}
 }

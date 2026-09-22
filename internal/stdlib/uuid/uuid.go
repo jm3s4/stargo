@@ -1,6 +1,7 @@
 package uuid
 
 import (
+	"strings"
 	"uuid"
 
 	"go.starlark.net/starlark"
@@ -51,5 +52,5 @@ func builtinIsValid(
 		return starlark.False, nil //nolint:nilerr // UUID parse errors are represented as False, not propagated
 	}
 
-	return starlark.Bool(parsed.String() == candidate), nil
+	return starlark.Bool(strings.EqualFold(parsed.String(), candidate)), nil
 }

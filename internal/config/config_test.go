@@ -46,7 +46,6 @@ func TestDefault(t *testing.T) {
 			MCP: config.MCP{
 				Path: "/mcp",
 			},
-			Dependencies: map[string]config.Dependency{},
 		}
 
 		got := config.Default()
@@ -60,18 +59,6 @@ func TestDefault(t *testing.T) {
 
 		if err := config.Default().Validate(); err != nil {
 			t.Fatalf("Default().Validate() returned unexpected error: %v", err)
-		}
-	})
-
-	t.Run("returns independent instances", func(t *testing.T) {
-		t.Parallel()
-
-		first := config.Default()
-		second := config.Default()
-
-		first.Dependencies["example"] = config.Dependency{Path: "../example"}
-		if len(second.Dependencies) != 0 {
-			t.Errorf("mutating one Default() instance modified another: got %d items, want 0", len(second.Dependencies))
 		}
 	})
 }
